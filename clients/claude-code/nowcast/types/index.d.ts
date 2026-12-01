@@ -1,8 +1,9 @@
 // What the nowcast mod gives other mods: the `$.nowcast` noun, to subscribe,
 // unsubscribe, ask for a refresh or read a flow's last value or history from
-// the service, and its state (`$.state`, plugin `nowcast`), where every
-// subscription and every flow the session receives lands. A mod using either
-// lists `nowcast` under `dependencies` in its `plugin.json`.
+// the service, or close one of the session's worktrees, and its state
+// (`$.state`, plugin `nowcast`), where every subscription and every flow the
+// session receives lands. A mod using either lists `nowcast` under
+// `dependencies` in its `plugin.json`.
 //
 // A consumer asks for a flow and reads its updates, nothing more: this mod
 // keeps each subscription until it is unsubscribed, retries what the service
@@ -162,13 +163,14 @@ export type NowcastWorktree = {
   /** The last work in it, read or write, RFC 3339; the list's order. */
   seen_at: string
   /**
-   * Whether the session wrote in it: an `Edit` or `Write`, or a Bash call
-   * that wrote there, and true from then on. A Bash call writes nowhere when
-   * Claude Code holds it read-only; otherwise a classifier of its text tells
-   * where, and in doubt it wrote in every directory it runs in. A write
-   * outside those directories is not seen (`wt switch -c`, `ln` into another
-   * worktree). False for the session's directory moving in. True on an entry
-   * an older mod wrote.
+   * Whether the session wrote in it since the session started or since it
+   * was last closed (`Nowcast.closeWorktree`): an `Edit` or `Write`, or a
+   * Bash call that wrote there, and true from then on until it is closed. A
+   * Bash call writes nowhere when Claude Code holds it read-only; otherwise
+   * a classifier of its text tells where, and in doubt it wrote in every
+   * directory it runs in. A write outside those directories is not seen (`wt
+   * switch -c`, `ln` into another worktree). False for the session's
+   * directory moving in. True on an entry an older mod wrote.
    *
    * Never the one the cap drops: past 16 entries, the one seen longest ago
    * leaves among those neither active nor written in, and the list grows
@@ -323,6 +325,24 @@ export type Nowcast = {
    */
   refreshForge(request: NowcastForgeRefresh): Promise<NowcastDone | NowcastFailure>
   /**
+   * Closes the worktree at `path`, an entry of the state's `worktrees`: its
+   * `wrote` goes back to false until the session writes in it again. The
+   * entry stays, `seen_at`, `active` and `writers` unchanged, as do the
+   * forge subscriptions; the cap may now drop it. Answers once the list
+   * holds the change. A path the list does not hold answers
+   * `unknown_worktree`, one that is not a string `invalid_request`.
+   *
+   * The answer waits for this mod's write of `worktrees` in progress: a
+   * `state.set` hook on that key that awaits it never returns, and holds
+   * every later change of the list. Such a hook calls it without awaiting.
+   *
+   * @example
+   * // A cross on a written-in worktree's line.
+   * const answer = await $.nowcast.closeWorktree({ path: worktree.path })
+   * if (!answer.ok) $.ui.log(answer.message, { to: 'debug' })
+   */
+  closeWorktree(request: { path: string }): Promise<NowcastDone | NowcastFailure>
+  /**
    * `POST /v1/flows/{flow}/input`: sends `detail` to the flow's brick. The
    * flow's subscription kind must accept an input, and `detail` match the
    * type it accepts (`input_not_accepted`, `invalid_input` otherwise).
@@ -403,7 +423,8 @@ export type NowcastFailure = {
    * `brick_unavailable`...), or one of this mod's: `unreachable` (no service
    * on the socket), `no_socket` (no socket path) and `unavailable` (the
    * nowcast mod did not answer), `invalid_name` (a subscription without a
-   * name), `service_too_old` (the installed service is older than this mod
+   * name), `unknown_worktree` (a path the session's worktrees do not hold),
+   * `service_too_old` (the installed service is older than this mod
    * accepts: nothing was sent).
    */
   code: string

@@ -20,7 +20,7 @@ import { enterMeasures, registerMeasures } from './measures'
 import { warnSetup } from './setup'
 import { Lines, type Status, parseLine } from './stream'
 import { flowChanged, moveTo, reconnected, restore, rewrite, subscribeFor, unsubscribeFor } from './subscriptions'
-import { checkWorktrees, registerWorktrees } from './worktrees'
+import { checkWorktrees, closeWorktree, registerWorktrees } from './worktrees'
 
 const STREAM = { plugin: 'nowcast', key: 'stream' } as const
 const CONVERSATION = { plugin: 'nowcast', key: 'conversation' } as const
@@ -63,6 +63,7 @@ export const register: Register = on => {
   on('nowcast.refresh', async ($, e) => ({ value: await refresh($, e.flow) }))
   on('nowcast.refreshBrick', async ($, e) => ({ value: await refreshBrick($, e.brick, e.kind, e.scope) }))
   on('nowcast.refreshForge', async ($, e) => ({ value: await refreshForge($, e) }))
+  on('nowcast.closeWorktree', async ($, e) => ({ value: await closeWorktree($, e.path) }))
   on('nowcast.input', async ($, e) => ({ value: await input($, e.flow, e.detail) }))
   on('nowcast.last', async ($, e) => {
     const value = await last($, e.flow)

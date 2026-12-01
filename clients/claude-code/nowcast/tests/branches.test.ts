@@ -5,7 +5,7 @@
 
 import type { HttpResponse, On } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
-import { type Request, START, type World, world } from './world'
+import { type Request, START, type World, call, caller, world } from './world'
 
 const REPO = '/lab/nowcast/.bare'
 const REMOTE = 'git@github.com:o/r.git'
@@ -133,6 +133,19 @@ test('a worktree that leaves the list, or a /clear, drops its flows', async ($, 
   await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
   expect((await sent(w)).slice(6)).toEqual(['-s-3', '-s-4'])
   expect(w.subscription(`nowcast/worktree-pr:${ROOT('main')}`)).toBeNull()
+})
+
+test('closing a worktree keeps its flows', { plugins: [caller] }, async ($, on) => {
+  const w = world(on, { git: repository({}), files: [ROOT('feature')], answer: brick() })
+  tools(on, '/tmp')
+  await $.session.start(START)
+  await edit($, `${ROOT('feature')}/a.ts`)
+  await w.clock.settle()
+
+  expect(await call($, 'closeWorktree', { path: ROOT('feature') })).toEqual({ ok: true })
+
+  expect(await sent(w)).toEqual([`+forge.pr ${key('feature')}`, `+forge.pipelines ${key('feature')}`])
+  expect(w.subscription(`nowcast/worktree-pr:${ROOT('feature')}`)?.status).toBe('active')
 })
 
 test('without the forge brick, the session asks once and no more, with no error', async ($, on) => {

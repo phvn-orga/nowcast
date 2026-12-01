@@ -8,7 +8,9 @@
 // Each entry keeps which kinds of loop worked in it (`writers`), so that a
 // consumer can tell a worktree only a workflow's agents worked in, and
 // whether the session wrote in it (`wrote`), so that it can tell one the
-// session only read in.
+// session only read in. A consumer done with a worktree closes it
+// (`closeWorktree`): it reads as only read in until the session writes there
+// again.
 //
 // A Bash call writes nowhere when Claude Code holds it read-only
 // (`isReadOnly`); otherwise the classifier of `writes.ts` tells which of its
@@ -33,7 +35,7 @@
 // finds it in the state.
 
 import type { EngineInterface, On } from 'claude-code'
-import type { NowcastWorktree, NowcastWriter } from '../types'
+import type { NowcastDone, NowcastFailure, NowcastWorktree, NowcastWriter } from '../types'
 import { branchMoves, commandDirs, isUrl } from './actions'
 import { followForge } from './branches'
 import { write } from './flows'
@@ -44,7 +46,7 @@ type $ = EngineInterface
 const WORKTREES = { plugin: 'nowcast', key: 'worktrees' } as const
 /**
  * The most worktrees kept: past it, the one seen longest ago leaves, never
- * the active one nor one the session wrote in.
+ * the active one nor one written in since it was last closed (`wrote`).
  */
 export const MAX_WORKTREES = 16
 const GIT_TIMEOUT_MS = 5_000
@@ -250,6 +252,38 @@ function reread($: $, dirs: Array<string | undefined>): void {
     .catch(error => $.ui.log(`nowcast: cannot read the worktrees again: ${message(error)}`, { to: 'debug' }))
 }
 
+/**
+ * `$.nowcast.closeWorktree`: the entry at `path` reads as only read in until
+ * the session writes in it again, everything else unchanged. Queued behind
+ * the works recorded before it, and answered once the list holds it.
+ */
+export function closeWorktree($: $, path: unknown): Promise<NowcastDone | NowcastFailure> {
+  if (typeof path !== 'string') {
+    return Promise.resolve({ ok: false, status: null, code: 'invalid_request', message: 'path must be a string' })
+  }
+  const asked = $.session.id()
+  // Handled when its turn comes, below.
+  asked.catch(() => undefined)
+  const run = queue.then(async (): Promise<NowcastDone | NowcastFailure> => {
+    const session = await asked
+    const mine = await hold($)
+    const listed = mine.session === session ? mine.list.find(worktree => worktree.path === path) : undefined
+    if (listed === undefined) {
+      return { ok: false, status: null, code: 'unknown_worktree', message: `the session's worktrees hold no ${path}` }
+    }
+    if (listed.wrote) {
+      const next = mine.list.map(worktree => (worktree === listed ? { ...worktree, wrote: false } : worktree))
+      await save($, mine, session, next)
+    }
+    return { ok: true }
+  })
+  queue = run.then(
+    () => undefined,
+    error => $.ui.log(`nowcast: cannot close the worktree ${path}: ${message(error)}`, { to: 'debug' }),
+  )
+  return run.catch(error => ({ ok: false, status: null, code: 'unavailable', message: message(error) }))
+}
+
 /** The session's worktrees, most recent work first. */
 export async function worktrees($: $): Promise<NowcastWorktree[]> {
   return (await hold($)).list
@@ -345,7 +379,8 @@ async function worked(
 
 /**
  * `list` within `MAX_WORKTREES`: the entry seen longest ago leaves, never the
- * active one nor one written in; with only those left, the list stays longer.
+ * active one nor one written in (`wrote`); with only those left, the list
+ * stays longer.
  */
 function capped(list: NowcastWorktree[]): NowcastWorktree[] {
   if (list.length <= MAX_WORKTREES) return list
