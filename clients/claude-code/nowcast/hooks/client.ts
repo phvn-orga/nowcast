@@ -47,6 +47,7 @@ export const STUB: Nowcast = {
   refresh: unavailable,
   refreshBrick: unavailable,
   refreshForge: unavailable,
+  closeWorktree: unavailable,
   input: unavailable,
   last: unavailable,
   history: unavailable,

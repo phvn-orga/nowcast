@@ -4,7 +4,7 @@
 import type { On } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
 import type { NowcastWorktree, NowcastWriter } from '../types'
-import { START, type World, world } from './world'
+import { START, type World, call, caller, world } from './world'
 
 const REPO = '/lab/nowcast/.bare'
 const REMOTE = 'git@github.com:o/r.git'
@@ -610,6 +610,87 @@ test('the cap never drops the active entry', async ($, on) => {
   expect(list).toHaveLength(16)
   expect(list?.map(worktree => worktree.path)).not.toContain(ROOT('w1'))
   expect(list?.find(worktree => worktree.active)?.path).toBe(ROOT('w0'))
+})
+
+const withCaller = { plugins: [caller] }
+const close = ($: Engine, path: unknown) => call($, 'closeWorktree', { path })
+
+test('a worktree closed reads as only read in until the session writes there again', withCaller, async ($, on) => {
+  const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
+  on('session.cwd', () => ({ value: '/tmp' }))
+  tools(on)
+  agents(on)
+  await $.session.start(START)
+  await spawn($, 'agent-sub', false)
+  await edit($, `${ROOT('feature')}/a.ts`, 'agent-sub')
+  await w.clock.advance(1_000)
+  await edit($, `${ROOT('main')}/a.ts`)
+
+  expect(await close($, ROOT('feature'))).toEqual({ ok: true })
+  // Its place, date and writers stay.
+  const closed = entry('feature', 1_000_000, 'feature', ['subagent'], false, false)
+  expect(await listed(w)).toEqual([entry('main', 1_001_000), closed])
+
+  // A read leaves it closed; a write opens it again.
+  await w.clock.advance(1_000)
+  await bash($, `cd ${ROOT('feature')} && ls`)
+  expect(await listed(w)).toEqual([
+    entry('feature', 1_002_000, 'feature', ['main', 'subagent'], false, false),
+    entry('main', 1_001_000),
+  ])
+  await w.clock.advance(1_000)
+  await edit($, `${ROOT('feature')}/a.ts`)
+  expect(await listed(w)).toEqual([
+    entry('feature', 1_003_000, 'feature', ['main', 'subagent']),
+    entry('main', 1_001_000),
+  ])
+})
+
+test('closing the active worktree leaves it active', withCaller, async ($, on) => {
+  const w = world(on, { git: repository(), files: [ROOT('main')] })
+  directory(on, ROOT('main'))
+  await $.session.start(START)
+  await $.turn.start({ text: 'hi', turnId: 't-1' })
+  await edit($, `${ROOT('main')}/a.ts`)
+  expect(await listed(w)).toEqual([entry('main', 1_000_000, 'main', ['main'], true, true)])
+
+  expect(await close($, ROOT('main'))).toEqual({ ok: true })
+  expect(await listed(w)).toEqual([active('main', 1_000_000)])
+})
+
+test('closing a path the list does not hold, or no path, is an error', withCaller, async ($, on) => {
+  const w = world(on, { git: repository(), files: [ROOT('main')] })
+  on('session.cwd', () => ({ value: '/tmp' }))
+  tools(on)
+  await $.session.start(START)
+
+  expect(await close($, ROOT('main'))).toMatchObject({ ok: false, code: 'unknown_worktree' })
+  await edit($, `${ROOT('main')}/a.ts`)
+  expect(await close($, `${ROOT('main')}/src`)).toMatchObject({ ok: false, code: 'unknown_worktree' })
+  expect(await close($, 3)).toMatchObject({ ok: false, code: 'invalid_request' })
+  expect(await listed(w)).toEqual([entry('main', 1_000_000)])
+})
+
+test('the cap may drop a worktree closed', withCaller, async ($, on) => {
+  const names = Array.from({ length: 17 }, (_, i) => `w${i}`)
+  const w = world(on, { git: repository(), files: names.map(ROOT) })
+  on('session.cwd', () => ({ value: '/tmp' }))
+  tools(on)
+  await $.session.start(START)
+  for (const name of names) await edit($, `${ROOT(name)}/a.ts`)
+
+  await close($, ROOT('w3'))
+  // Closing drops nothing: the next work does.
+  expect(await listed(w)).toHaveLength(17)
+  await bash($, `cd ${ROOT('w16')} && ls`)
+
+  const list = await listed(w)
+  expect(list?.map(worktree => worktree.path)).toEqual(
+    names
+      .filter(name => name !== 'w3')
+      .reverse()
+      .map(ROOT),
+  )
 })
 
 /** The contents of the files git reads, by path, as `$.fs` reads them. A path absent is missing. */
