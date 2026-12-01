@@ -435,8 +435,8 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
 | `repo` | Répertoire git commun, le même pour tous les worktrees d'un dépôt |
 | `branch` | Branche courante, `null` en HEAD détaché |
 | `remote` | URL du remote `origin` telle que git l'a, `null` sans lui. Pas la clé forge : voir `forge` |
-| `seen_at` | Dernier passage relevé dans ce worktree, lecture ou écriture. Absent d'une entrée écrite par un mod plus ancien, qui portait `written_at` |
-| `wrote` | `true` quand la session y a écrit (« Lecture ou écriture ») ; `false` quand elle n'y a que lu, comme l'entrée active d'une session qui n'a encore rien fait. Absent d'une entrée écrite par un mod plus ancien |
+| `seen_at` | Dernier passage relevé dans ce worktree, lecture ou écriture |
+| `wrote` | `true` quand la session y a écrit (« Lecture ou écriture ») ; `false` quand elle n'y a que lu, comme l'entrée active d'une session qui n'a encore rien fait |
 | `active` | `true` pour le worktree qui contient le répertoire de la session, au plus une entrée ; aucune quand ce répertoire n'est dans aucun worktree git, le consommateur ne montre alors ni PR ni CI. `false` sur une entrée écrite par un mod plus ancien |
 | `forge` | Clé des flux `pr` et `pipelines` de la brique forge, `{remote, branch}` : la branche où `git push` l'enverrait et l'URL de push de ce remote (`02-clients.md`). `null` en HEAD détaché ou sans remote de push ; absent d'une entrée écrite par un mod plus ancien. Le schéma de `claude-code.measure/v1` le décrit |
 | `writers` | Les sortes de boucle qui y sont passées, en lecture comme en écriture (un `Edit` ou un `Write` qui a abouti, une commande Bash ; `main` quand le répertoire de la session y est entré) : `main` (le fil principal), `subagent`, `workflow`. Une boucle est celle d'un workflow quand un `agent.spawn` portant `workflow` a démarré son `agentId`, ou quand une boucle d'un workflow l'a démarrée (`parentAgentId`), à toute profondeur ; tout autre `agentId` est un sous-agent. Absent d'une entrée écrite par un mod plus ancien, et le reste aux écritures suivantes : qui y a écrit avant reste inconnu |
@@ -471,9 +471,10 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
   `claude-code.session/v1`, pour une autre session ou un tableau de bord. Le mod
   l'envoie avec ses mesures ; la brique la recopie sans l'interpréter. Le service
   valide chaque mesure contre `claude-code.measure/v1` : `seen_at` et `wrote` y
-  entrent, `written_at` n'y est plus requis et la limite de 16 entrées saute, sans
-  v2 tant que nowcast est en alpha. Le service sort d'abord ; le mod relève ensuite
-  `OLDEST_SERVICE`.
+  entrent, requis, `written_at` en sort et la limite de 16 entrées saute, sans v2
+  tant que nowcast est en alpha. Le changement rompt la compatibilité dans les deux
+  sens : un mod plus ancien n'envoie ni `seen_at` ni `wrote`, et ses mesures sont
+  refusées. Le service sort d'abord ; le mod relève ensuite `OLDEST_SERVICE`.
 - **Les flux forge d'un worktree, dans les abonnements du mod central.** Brique
   forge activée, il s'abonne aux flux `pr` et `pipelines` de la clé de chaque
   entrée, sous les noms `worktree-pr:<path>` et `worktree-pipelines:<path>`
