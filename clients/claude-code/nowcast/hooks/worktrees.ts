@@ -4,9 +4,17 @@
 // session's directory would show the wrong branch. Each `Edit` or `Write`
 // that succeeded, of the main loop, a subagent or a workflow's agent, marks
 // the worktree of its file; each Bash call that ran, failed or not, marks the
-// worktree of each directory it runs in; reads do not count. Each entry keeps
-// which kinds of loop worked in it (`writers`), so that a consumer can tell a
-// worktree only a workflow's agents worked in.
+// worktree of each directory it runs in; Read, Grep and Glob mark nothing.
+// Each entry keeps which kinds of loop worked in it (`writers`), so that a
+// consumer can tell a worktree only a workflow's agents worked in, and
+// whether the session wrote in it (`wrote`), so that it can tell one the
+// session only read in.
+//
+// A Bash call writes nowhere when Claude Code holds it read-only
+// (`isReadOnly`); otherwise the classifier of `writes.ts` tells which of its
+// directories it wrote in, and every one of them when it cannot tell. A
+// write outside the directories a command runs in (`wt switch -c`, `ln`
+// into another worktree) is not seen.
 //
 // The worktree holding the session's directory is the active entry, listed
 // as soon as the directory moves into it, as a work of the main loop. The
@@ -29,11 +37,15 @@ import type { NowcastWorktree, NowcastWriter } from '../types'
 import { branchMoves, commandDirs, isUrl } from './actions'
 import { followForge } from './branches'
 import { write } from './flows'
+import { commandWrites } from './writes'
 
 type $ = EngineInterface
 
 const WORKTREES = { plugin: 'nowcast', key: 'worktrees' } as const
-/** The most worktrees kept: past it, the one worked in longest ago leaves, never the active one. */
+/**
+ * The most worktrees kept: past it, the one seen longest ago leaves, never
+ * the active one nor one the session wrote in.
+ */
 export const MAX_WORKTREES = 16
 const GIT_TIMEOUT_MS = 5_000
 
@@ -64,6 +76,12 @@ const reads = new Map<string, Read>()
 /** The list, for the session it belongs to. */
 type Held = { session: string; list: NowcastWorktree[] }
 
+/** Whether a call wrote in the worktree at a root. */
+type Wrote = (root: string) => boolean
+
+const NOWHERE: Wrote = () => false
+const EVERYWHERE: Wrote = () => true
+
 /** The list being held: one load from the state, shared by every caller. */
 let held: Promise<Held> | undefined
 
@@ -91,12 +109,16 @@ export function registerWorktrees(on: On): void {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     // Read before the command runs: a `cd` in it moves the session. Inside
     // the hook, a subagent's own directory.
-    const cwd = await $.session.cwd().catch(() => undefined)
+    const [cwd, home] = await Promise.all([
+      $.session.cwd().catch(() => undefined),
+      $.env.get('HOME').catch(() => undefined),
+    ])
     const result = await next(e)
     // A command denied never ran. One that failed ran all the same, and may
-    // have switched before it did.
+    // have switched before it did, or written before it failed.
     if (result.deny !== undefined) return result
-    record($, commandDirs(e.command, cwd), writerOf(e.agentId))
+    const wrote = result.isReadOnly === true ? NOWHERE : writtenIn(e.command, cwd, home)
+    record($, commandDirs(e.command, cwd), writerOf(e.agentId), wrote)
     const moved = branchMoves(e.command, cwd)
     if (moved.length > 0) reread($, moved)
     if (e.agentId === undefined) locate($)
@@ -124,9 +146,21 @@ export function checkWorktrees($: $): void {
  */
 function marked<R extends { deny?: string; isError?: true }>($: $, file: string, agentId: string | undefined, result: R): R {
   if (result.deny === undefined && result.isError !== true && file.startsWith('/')) {
-    record($, [file.slice(0, file.lastIndexOf('/')) || '/'], writerOf(agentId))
+    record($, [file.slice(0, file.lastIndexOf('/')) || '/'], writerOf(agentId), EVERYWHERE)
   }
   return result
+}
+
+/**
+ * The worktrees a command Claude Code does not hold read-only wrote in, as
+ * `writes.ts` tells: those holding a path it writes, or under one (a glob
+ * cut to the directory above the worktrees), every one when it may write a
+ * place it does not name.
+ */
+function writtenIn(command: string, cwd: string | undefined, home: string | undefined): Wrote {
+  const { paths, elsewhere } = commandWrites(command, cwd, home)
+  if (elsewhere) return EVERYWHERE
+  return root => paths.some(path => path === root || path.startsWith(`${root}/`) || root.startsWith(`${path}/`) || path === '/')
 }
 
 /** Reads the session's directory again after a call of the main loop; the call's result unchanged. */
@@ -143,10 +177,11 @@ function writerOf(agentId: string | undefined): NowcastWriter {
 
 /**
  * Queues a work in the worktree of each directory of `dirs`, in that order,
- * dated now and tied to the session it ran in; the tool's answer waits for
- * nothing. The queue is taken at once, so it keeps the order the calls ended.
+ * dated now and tied to the session it ran in, a write in those `wrote`
+ * names; the tool's answer waits for nothing. The queue is taken at once, so
+ * it keeps the order the calls ended.
  */
-function record($: $, dirs: string[], writer: NowcastWriter): void {
+function record($: $, dirs: string[], writer: NowcastWriter, wrote: Wrote): void {
   if (dirs.length === 0) return
   const asked = Promise.all([$.clock.now(), $.session.id()])
   // Handled when its turn comes, below.
@@ -156,7 +191,7 @@ function record($: $, dirs: string[], writer: NowcastWriter): void {
       const [now, session] = await asked
       for (const dir of dirs) {
         const place = dir.startsWith('/') ? await livePlaceOf($, dir) : null
-        if (place !== null) await worked($, place, new Date(now).toISOString(), session, writer, false)
+        if (place !== null) await worked($, place, new Date(now).toISOString(), session, writer, wrote(place.root), false)
       }
     })
     .catch(error => $.ui.log(`nowcast: cannot record the worktree of ${dirs.join(', ')}: ${message(error)}`, { to: 'debug' }))
@@ -176,7 +211,7 @@ function locate($: $): void {
     .then(async () => {
       const [now, session, cwd] = await asked
       const place = await livePlaceOf($, cwd)
-      if (place !== null) return worked($, place, new Date(now).toISOString(), session, 'main', true)
+      if (place !== null) return worked($, place, new Date(now).toISOString(), session, 'main', false, true)
       const mine = await hold($)
       if (mine.session !== session || !mine.list.some(worktree => worktree.active)) return
       await save($, mine, session, mine.list.map(worktree => ({ ...worktree, active: false })))
@@ -226,10 +261,9 @@ async function hold($: $): Promise<Held> {
   const current = held
   if (current === undefined) {
     // This mod loaded: the state holds the session's list from before.
-    // An entry an older mod wrote has no `active`.
     const loading = $.state.get(WORKTREES).then(({ value }) => ({
       session,
-      list: Array.isArray(value) ? value.map(worktree => ({ ...worktree, active: worktree.active === true })) : [],
+      list: Array.isArray(value) ? value.map(fromState) : [],
     }))
     held = loading
     // A failed read is tried again by the next caller.
@@ -248,11 +282,34 @@ async function hold($: $): Promise<Held> {
 }
 
 /**
- * A work in the worktree at `place`: its entry goes first, dated `at`, with
- * `writer` among its writers. `activate` makes it the active entry, and does
- * nothing when it already is.
+ * An entry as an older mod may have kept it: without `active`, and dated by
+ * `written_at` without `wrote`, any work in it then counting as a write.
  */
-async function worked($: $, place: Found, at: string, session: string, writer: NowcastWriter, activate: boolean): Promise<void> {
+function fromState(entry: NowcastWorktree & { written_at?: string }): NowcastWorktree {
+  const { written_at, ...worktree } = entry
+  return {
+    ...worktree,
+    seen_at: worktree.seen_at ?? written_at ?? '',
+    wrote: worktree.wrote ?? true,
+    active: worktree.active === true,
+  }
+}
+
+/**
+ * A work in the worktree at `place`: its entry goes first, seen `at`, with
+ * `writer` among its writers, written in when `wrote`, as it stays once it
+ * was. `activate` makes it the active entry, and does nothing when it
+ * already is.
+ */
+async function worked(
+  $: $,
+  place: Found,
+  at: string,
+  session: string,
+  writer: NowcastWriter,
+  wrote: boolean,
+  activate: boolean,
+): Promise<void> {
   const mine = await hold($)
   // The session of the call ended before its turn: its list is gone.
   if (mine.session !== session) return
@@ -269,27 +326,31 @@ async function worked($: $, place: Found, at: string, session: string, writer: N
     .filter((worktree): worktree is NowcastWorktree => worktree !== undefined)
     .map(worktree => (activate && worktree.active ? { ...worktree, active: false } : worktree))
   const { branch, remote, forge } = described
-  const written: NowcastWorktree = {
+  const entry: NowcastWorktree = {
     path: place.root,
     repo: place.repo,
     branch,
     remote,
-    written_at: at,
+    seen_at: at,
+    wrote: wrote || before?.wrote === true,
     forge,
     active: activate || before?.active === true,
   }
   // An entry an older mod wrote does not say who wrote in it: it stays so.
   if (before === undefined || before.writers !== undefined) {
-    written.writers = WRITERS.filter(kind => kind === writer || before?.writers?.includes(kind))
+    entry.writers = WRITERS.filter(kind => kind === writer || before?.writers?.includes(kind))
   }
-  await save($, mine, session, capped([written, ...others]))
+  await save($, mine, session, capped([entry, ...others]))
 }
 
-/** `list` within `MAX_WORKTREES`: the entry worked in longest ago leaves, never the active one. */
+/**
+ * `list` within `MAX_WORKTREES`: the entry seen longest ago leaves, never the
+ * active one nor one written in; with only those left, the list stays longer.
+ */
 function capped(list: NowcastWorktree[]): NowcastWorktree[] {
   if (list.length <= MAX_WORKTREES) return list
-  const dropped = list.findLast(worktree => !worktree.active)
-  return capped(list.filter(worktree => worktree !== dropped))
+  const dropped = list.findLast(worktree => !worktree.active && !worktree.wrote)
+  return dropped === undefined ? list : capped(list.filter(worktree => worktree !== dropped))
 }
 
 /** Holds `next` as the list of `mine`, and writes it unless the session ended meanwhile. */

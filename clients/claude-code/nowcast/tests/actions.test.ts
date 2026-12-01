@@ -32,6 +32,19 @@ test('a command line splits into simple commands as the shell reads it', () => {
   ])
 })
 
+test('a simple command keeps its redirections; what runs no command stays a word', () => {
+  const read = (line: string) => simpleCommands(line).map(c => [c.words, c.redirects])
+  expect(read('make 2>&1 > out.log; > empty')).toEqual([
+    [['make'], [{ op: '>&', target: '1' }, { op: '>', target: 'out.log' }]],
+    [[], [{ op: '>', target: 'empty' }]],
+  ])
+  expect(simpleCommands('diff <(sort a) b').map(c => c.words)).toEqual([['sort', 'a'], ['diff', '<(...)', 'b']])
+  expect(simpleCommands('echo $((n-30)) "$((n+1))"; A=(x "y z") B+=(w)').map(c => c.words)).toEqual([
+    ['echo', '$((n-30))', '$((n+1))'],
+    ['A=(x "y z")', 'B+=(w)'],
+  ])
+})
+
 test('directories resolve from the one before, and what the shell expands is unknown', () => {
   expect(resolveDir('/a/b', '../c/./d')).toBe('/a/c/d')
   expect(resolveDir(undefined, '/x')).toBe('/x')
@@ -64,6 +77,11 @@ test('git push, in any form, refreshes the PR and pipelines of its push remote',
     { types: PR, target: { dir: CWD } },
   ])
   expect(commandActions('git push', undefined, '')).toEqual([{ types: PR, target: null }])
+})
+
+test('a command opened by a shell keyword is read as the program after it', () => {
+  expect(actions('if true; then git push; fi')).toEqual([{ types: PR, target: { dir: CWD } }])
+  expect(actions('while ! git push; do sleep 1; done')).toEqual([{ types: PR, target: { dir: CWD } }])
 })
 
 test('read-only git and gh commands, and a dry run, refresh nothing', () => {

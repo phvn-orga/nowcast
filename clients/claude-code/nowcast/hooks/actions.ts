@@ -42,11 +42,15 @@ export function ordered(types: Iterable<ForgeType>): ForgeType[] {
 /** A command line that may name a program taking forge actions. */
 export const MAY_ACT = /\b(git|gh|az|curl|https?|xh)\b/
 
+/** A redirection: its operator as written (`>`, `>>`, `&>`, `<`, `>&`...) and its target. */
+export type Redirect = { op: string; target: string }
+
 /**
  * One simple command: its words, quotes removed; `depth` > 0 inside `$(...)`;
- * `group` the path of the `( ... )` subshells around it (`/1/2`), empty outside.
+ * `group` the path of the `( ... )` subshells around it (`/1/2`), empty
+ * outside; its redirections, heredocs apart.
  */
-export type Simple = { words: string[]; depth: number; group: string }
+export type Simple = { words: string[]; depth: number; group: string; redirects: Redirect[] }
 
 /**
  * The simple commands of a shell command line: split on `&&`, `||`, `;`,
@@ -73,22 +77,28 @@ class Parser {
   commands(depth: number, close?: string): void {
     const s = this.s
     let words: string[] = []
+    let redirects: Redirect[] = []
     let word: string | null = null
-    // What the next word is: a redirection's target, dropped, or a heredoc's tag.
-    let next: 'word' | 'drop' | 'tag' | 'tag-' = 'word'
+    // What the next word is: a redirection's target, or a heredoc's tag.
+    let next: 'word' | 'target' | 'tag' | 'tag-' = 'word'
+    let op = ''
     let heredocs: Array<{ tag: string; strip: boolean }> = []
     let groups = 0
     const endWord = () => {
       if (word === null) return
       if (next === 'word') words.push(word)
-      else if (next !== 'drop') heredocs.push({ tag: word, strip: next === 'tag-' })
+      else if (next === 'target') redirects.push({ op, target: word })
+      else heredocs.push({ tag: word, strip: next === 'tag-' })
       word = null
       next = 'word'
     }
     const endCommand = () => {
       endWord()
-      if (words.length > 0) this.out.push({ words, depth, group: this.groups.map(id => `/${id}`).join('') })
+      if (words.length > 0 || redirects.length > 0) {
+        this.out.push({ words, depth, group: this.groups.map(id => `/${id}`).join(''), redirects })
+      }
       words = []
+      redirects = []
     }
     while (this.i < s.length) {
       const c = s[this.i] as string
@@ -119,6 +129,8 @@ class Parser {
       } else if (c === '"') {
         this.i++
         word = (word ?? '') + this.quoted(depth)
+      } else if (c === '$' && after === '(' && s[this.i + 2] === '(') {
+        word = (word ?? '') + this.arithmetic()
       } else if (c === '$' && after === '(') {
         this.i += 2
         this.commands(depth + 1, ')')
@@ -127,6 +139,14 @@ class Parser {
         this.i++
         this.commands(depth + 1, '`')
         word = `${word ?? ''}\`...\``
+      } else if (c === '(' && word !== null && /^[A-Za-z_]\w*\+?=$/.test(word)) {
+        // An array assignment, `A=(a b)` or `A+=(c)`: its words are values, not commands.
+        word += this.array(depth)
+      } else if ((c === '<' || c === '>') && after === '(') {
+        // A process substitution, `<(...)`: its commands run, the word stands for a file.
+        this.i += 2
+        this.commands(depth + 1, ')')
+        word = `${word ?? ''}${c}(...)`
       } else if (c === '<' || c === '>' || (c === '&' && after === '>')) {
         // A file descriptor before the operator is part of it.
         if (word !== null && /^\d+$/.test(word)) word = null
@@ -136,8 +156,10 @@ class Parser {
           next = s[this.i] === '-' ? 'tag-' : 'tag'
           if (next === 'tag-') this.i++
         } else {
+          const start = this.i
           while (this.i < s.length && '<>&|'.includes(s[this.i] as string)) this.i++
-          next = 'drop'
+          op = s.slice(start, this.i)
+          next = 'target'
         }
       } else if (';|&()'.includes(c)) {
         this.i += after === c || (c === '|' && after === '&') ? 2 : 1
@@ -173,6 +195,8 @@ class Parser {
       if (c === '\\' && after !== undefined && '"\\$`\n'.includes(after)) {
         if (after !== '\n') out += after
         this.i += 2
+      } else if (c === '$' && after === '(' && s[this.i + 2] === '(') {
+        out += this.arithmetic()
       } else if (c === '$' && after === '(') {
         this.i += 2
         this.commands(depth + 1, ')')
@@ -187,6 +211,45 @@ class Parser {
       }
     }
     return out
+  }
+
+  /** An arithmetic expansion, `$((n-30))`, read whole: it runs no command. */
+  private arithmetic(): string {
+    const start = this.i
+    let open = 0
+    while (this.i < this.s.length) {
+      const c = this.s[this.i] as string
+      this.i++
+      if (c === '(') open++
+      else if (c === ')' && --open === 0) break
+    }
+    return this.s.slice(start, this.i)
+  }
+
+  /**
+   * The parenthesised values of an array assignment, quotes kept as written;
+   * the commands of a substitution in them are read as such.
+   */
+  private array(depth: number): string {
+    const start = this.i
+    this.i++
+    while (this.i < this.s.length && this.s[this.i] !== ')') {
+      const c = this.s[this.i] as string
+      const after = this.s[this.i + 1]
+      if (c === '$' && after === '(' && this.s[this.i + 2] === '(') this.arithmetic()
+      else if (c === '$' && after === '(') {
+        this.i += 2
+        this.commands(depth + 1, ')')
+      } else if (c === '`') {
+        this.i++
+        this.commands(depth + 1, '`')
+      } else if (c === "'" || c === '"') {
+        const end = this.s.indexOf(c, this.i + 1)
+        this.i = end === -1 ? this.s.length : end + 1
+      } else this.i += c === '\\' ? 2 : 1
+    }
+    this.i++
+    return this.s.slice(start, this.i)
   }
 
   /** Skips the bodies of the heredocs opened on the line just ended. */
@@ -208,18 +271,24 @@ const WRAPPERS: Record<string, string[]> = {
   command: [],
   exec: [],
   nohup: [],
-  time: [],
+  time: ['-f', '-o'],
+  setsid: [],
+  stdbuf: ['-i', '-o', '-e'],
   nice: ['-n'],
   sudo: ['-u', '-g', '-C', '-D', '-h', '-p', '-U'],
   env: ['-u', '-C', '-S'],
   timeout: ['-s', '-k'],
 }
 
-/** The program and its arguments: environment assignments and wrappers left out. */
-function argv(words: string[]): string[] {
+/** Shell keywords that open a command of a compound one (`then git push`). */
+export const KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']
+
+/** The program and its arguments: keywords, environment assignments and wrappers left out. */
+export function argv(words: string[]): string[] {
   let at = 0
   for (;;) {
-    while (at < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[at] as string)) at++
+    while (at < words.length && KEYWORDS.includes(words[at] as string)) at++
+    while (at < words.length && /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[at] as string)) at++
     const program = basename(words[at] ?? '')
     const valued = WRAPPERS[program]
     if (valued === undefined) break
@@ -234,7 +303,7 @@ function argv(words: string[]): string[] {
   return words.slice(at)
 }
 
-function basename(path: string): string {
+export function basename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
@@ -375,11 +444,11 @@ export function isUrl(destination: string): boolean {
   return destination.includes('://') || /^[^/]*@[^/:]+:/.test(destination)
 }
 
-const GIT_VALUED = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix']
+export const GIT_VALUED = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix']
 const PUSH_VALUED = ['-o', '--push-option', '--receive-pack', '--exec', '--repo']
 
 /** `git [options] <sub> <rest...>` run in `cwd`: its subcommand, what follows it, and the directory `-C` gives. */
-function gitCommand(
+export function gitCommand(
   args: string[],
   cwd: string | undefined,
 ): { sub: string | undefined; rest: string[]; dir: string | undefined } {
