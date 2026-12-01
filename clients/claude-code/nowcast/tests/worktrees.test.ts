@@ -1,5 +1,5 @@
-// The worktrees the session writes in: in this mod's state, and with the
-// session's measures.
+// The worktrees the session works in, and whether it wrote in each: in this
+// mod's state, and with the session's measures.
 
 import type { On } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
@@ -38,13 +38,20 @@ function repository(branches: Record<string, string | null> = {}, git: Record<st
   }
 }
 
-/** The tools beneath the mod: a file under a `fail` directory errors. */
-function tools(on: On) {
+/**
+ * The tools beneath the mod: a file under a `fail` directory errors, and
+ * Claude Code holds a command read-only when `readOnly` says so.
+ */
+function tools(on: On, readOnly: (command: string) => boolean = () => false) {
   on('tool.call', (_, e) => {
     const file = (e as { file_path?: string }).file_path ?? ''
-    return (file.includes('/fail/') ? { isError: true, result: 'failed', text: 'failed' } : { result: {} }) as never
+    const command = (e as { command?: string }).command
+    if (file.includes('/fail/')) return { isError: true, result: 'failed', text: 'failed' } as never
+    return (command !== undefined && readOnly(command) ? { result: {}, isReadOnly: true } : { result: {} }) as never
   })
 }
+
+const bash = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command })
 
 async function edit($: Engine, file: string, agentId?: string) {
   await $.tool.call({ tool: 'Edit', file_path: file, old_string: 'a', new_string: 'b', agentId })
@@ -66,12 +73,14 @@ const entry = (
   branch: string | null = name,
   writers: NowcastWriter[] = ['main'],
   active = false,
+  wrote = true,
 ): NowcastWorktree => ({
   path: ROOT(name),
   repo: REPO,
   branch,
   remote: REMOTE,
-  written_at: new Date(ms).toISOString(),
+  seen_at: new Date(ms).toISOString(),
+  wrote,
   forge: branch === null ? null : { remote: REMOTE, branch },
   writers,
   active,
@@ -140,17 +149,18 @@ test("each entry keeps the kinds of loop that wrote in it: main, a subagent, a w
   ])
 })
 
-test('an entry an older mod wrote stays without writers', async ($, on) => {
-  const w = world(on, { git: repository(), files: [ROOT('main')] })
-  tools(on)
-  const { writers: _, ...before } = entry('main', 900_000)
+test('an entry an older mod wrote stays without writers, and counts as written in', async ($, on) => {
+  const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
+  directory(on, ROOT('feature'))
+  const { writers: _, seen_at, wrote: __, ...rest } = entry('main', 900_000)
+  const before = { ...rest, written_at: seen_at }
   on('state.get', { plugin: 'nowcast', key: 'worktrees' }, () => ({ value: { value: [before], version: 1 } }))
   await $.session.start(START)
 
-  await edit($, `${ROOT('main')}/a.ts`)
+  await bash($, `cd ${ROOT('main')} && ls`)
 
-  expect((await listed(w))?.[0]).toEqual({ ...before, written_at: new Date(1_000_000).toISOString() })
-  expect((await listed(w))?.[0]).not.toHaveProperty('writers')
+  const { writers: ___, ...after } = entry('main', 1_000_000)
+  expect((await listed(w))?.find(worktree => worktree.path === ROOT('main'))).toEqual(after)
 })
 
 test('a failed call, a relative path or a file outside a worktree marks nothing', async ($, on) => {
@@ -209,7 +219,20 @@ test('a worktree removed leaves the list at the next write', async ($, on) => {
   expect(await listed(w)).toEqual([entry('feature', 1_000_000)])
 })
 
-test('the list keeps the 16 worktrees written in last', async ($, on) => {
+test('past 16 worktrees, the one seen longest ago leaves among those only read in', async ($, on) => {
+  const names = Array.from({ length: 18 }, (_, i) => `w${i}`)
+  const w = world(on, { git: repository(), files: names.map(ROOT) })
+  tools(on)
+  await $.session.start(START)
+
+  await edit($, `${ROOT('w0')}/a.ts`)
+  for (const name of names.slice(1)) await bash($, `cd ${ROOT(name)} && ls`)
+
+  const list = await listed(w)
+  expect(list?.map(worktree => worktree.path)).toEqual([...names.slice(3).reverse(), 'w0'].map(ROOT))
+})
+
+test('the cap never drops a worktree written in: the list grows past 16 when all are', async ($, on) => {
   const names = Array.from({ length: 17 }, (_, i) => `w${i}`)
   const w = world(on, { git: repository(), files: names.map(ROOT) })
   tools(on)
@@ -217,8 +240,7 @@ test('the list keeps the 16 worktrees written in last', async ($, on) => {
 
   for (const name of names) await edit($, `${ROOT(name)}/a.ts`)
 
-  const list = await listed(w)
-  expect(list?.map(worktree => worktree.path)).toEqual(names.slice(1).reverse().map(ROOT))
+  expect((await listed(w))?.map(worktree => worktree.path)).toEqual(names.reverse().map(ROOT))
 })
 
 test('a new session starts with an empty list', async ($, on) => {
@@ -334,7 +356,6 @@ function shell(on: On, cwd: string) {
   tools(on)
 }
 
-const bash = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command })
 
 test('a command that moves a branch reads the worktrees it ran in again', async ($, on) => {
   const branches: Record<string, string | null> = {}
@@ -424,7 +445,9 @@ function directory(on: On, cwd: string): { cwd: string } {
 const enter = ($: Engine, path: string) => $.tool.call({ tool: 'EnterWorktree', path })
 const exit = ($: Engine) => $.tool.call({ tool: 'ExitWorktree', action: 'keep' })
 const active = (name: string, ms: number, writers: NowcastWriter[] = ['main']) =>
-  entry(name, ms, name, writers, true)
+  entry(name, ms, name, writers, true, false)
+/** An entry neither active nor written in. */
+const seen = (name: string, ms: number) => entry(name, ms, name, ['main'], false, false)
 
 test('entering a worktree without writing makes it listed and active', async ($, on) => {
   const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
@@ -437,7 +460,7 @@ test('entering a worktree without writing makes it listed and active', async ($,
   where.cwd = `${ROOT('feature')}/src`
   await enter($, ROOT('feature'))
 
-  expect(await listed(w)).toEqual([active('feature', 1_001_000), entry('main', 1_000_000)])
+  expect(await listed(w)).toEqual([active('feature', 1_001_000), seen('main', 1_000_000)])
 })
 
 test('entering the conversation locates its active worktree, before any turn', async ($, on) => {
@@ -463,7 +486,7 @@ test('moving to a directory outside git leaves no active entry', async ($, on) =
   where.cwd = '/tmp'
   await exit($)
 
-  expect(await listed(w)).toEqual([entry('feature', 1_000_000)])
+  expect(await listed(w)).toEqual([seen('feature', 1_000_000)])
 })
 
 test('going back to a listed worktree moves the flag, and dates it', async ($, on) => {
@@ -475,7 +498,7 @@ test('going back to a listed worktree moves the flag, and dates it', async ($, o
   await w.clock.advance(1_000)
   where.cwd = ROOT('feature')
   await bash($, 'cd ../feature')
-  expect(await listed(w)).toEqual([active('feature', 1_001_000), entry('main', 1_000_000)])
+  expect(await listed(w)).toEqual([active('feature', 1_001_000), seen('main', 1_000_000)])
 
   // Staying there counts for nothing; coming back to `main`, seen at the end of the turn, does.
   await w.clock.advance(1_000)
@@ -483,7 +506,7 @@ test('going back to a listed worktree moves the flag, and dates it', async ($, o
   where.cwd = ROOT('main')
   await $.turn.complete({ turnId: 't-2', answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as never)
 
-  expect(await listed(w)).toEqual([active('main', 1_002_000), entry('feature', 1_001_000)])
+  expect(await listed(w)).toEqual([active('main', 1_002_000), seen('feature', 1_001_000)])
 })
 
 test("a subagent's Bash call in another worktree lists it without changing the active one", async ($, on) => {
@@ -513,8 +536,36 @@ test('a Bash call that failed counts, one denied does not', async ($, on) => {
 
   await bash($, `cd ${ROOT('main')} && rm -rf target`)
   expect(await listed(w)).toBeUndefined()
-  await bash($, `cd ${ROOT('feature')} && false`)
+  await bash($, `cd ${ROOT('feature')} && nr test`)
   expect(await listed(w)).toEqual([entry('feature', 1_000_000)])
+})
+
+test('a Bash call that only reads lists its worktree as read in; one that writes, as written in for good', async ($, on) => {
+  const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
+  on('session.cwd', () => ({ value: '/tmp' }))
+  tools(on)
+  await $.session.start(START)
+  const wrote = async () => Object.fromEntries((await listed(w))?.map(it => [it.path, it.wrote]) ?? [])
+
+  await bash($, `cd ${ROOT('main')} && git status && grep -rn x src`)
+  expect(await wrote()).toEqual({ [ROOT('main')]: false })
+  await bash($, `git -C ${ROOT('feature')} log && cd ${ROOT('main')} && touch a`)
+  expect(await wrote()).toEqual({ [ROOT('main')]: true, [ROOT('feature')]: false })
+  await bash($, `cd ${ROOT('main')} && ls`)
+  expect(await wrote()).toEqual({ [ROOT('main')]: true, [ROOT('feature')]: false })
+})
+
+test('a command Claude Code holds read-only writes nowhere; one the classifier cannot place, everywhere it runs', async ($, on) => {
+  const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
+  on('session.cwd', () => ({ value: '/tmp' }))
+  tools(on, command => command.includes('make'))
+  await $.session.start(START)
+  const wrote = async () => Object.fromEntries((await listed(w))?.map(it => [it.path, it.wrote]) ?? [])
+
+  await bash($, `cd ${ROOT('main')} && make`)
+  expect(await wrote()).toEqual({ [ROOT('main')]: false })
+  await bash($, `git -C ${ROOT('feature')} log && cd ${ROOT('main')} && cp a "$OUT"`)
+  expect(await wrote()).toEqual({ [ROOT('main')]: true, [ROOT('feature')]: true })
 })
 
 test('a command run in a worktree removed since does not bring it back', async ($, on) => {
@@ -525,13 +576,13 @@ test('a command run in a worktree removed since does not bring it back', async (
   await bash($, `cd ${ROOT('feature')} && nr test`)
   where.cwd = ROOT('feature')
   await enter($, ROOT('feature'))
-  expect(await listed(w)).toEqual([active('feature', 1_000_000), entry('main', 1_000_000)])
+  expect(await listed(w)).toEqual([entry('feature', 1_000_000, 'feature', ['main'], true), seen('main', 1_000_000)])
 
   files.splice(files.indexOf(ROOT('feature')), 1)
   await bash($, `cd ${ROOT('feature')} && ls`)
   await $.turn.start({ text: 'hi', turnId: 't-1' })
 
-  expect(await listed(w)).toEqual([entry('main', 1_000_000)])
+  expect(await listed(w)).toEqual([seen('main', 1_000_000)])
 })
 
 test('the cap never drops the active entry', async ($, on) => {
@@ -541,11 +592,13 @@ test('the cap never drops the active entry', async ($, on) => {
   await $.session.start(START)
   await $.turn.start({ text: 'hi', turnId: 't-1' })
 
-  for (const name of names.slice(1)) await edit($, `${ROOT(name)}/a.ts`)
+  for (const name of names.slice(1)) await bash($, `cd ${ROOT(name)} && ls`)
 
+  // Each command starts in w0, which comes back near the top: w1 is the one seen longest ago.
   const list = await listed(w)
-  expect(list?.map(worktree => worktree.path)).toEqual([...names.slice(2).reverse(), 'w0'].map(ROOT))
-  expect(list?.at(-1)?.active).toBe(true)
+  expect(list).toHaveLength(16)
+  expect(list?.map(worktree => worktree.path)).not.toContain(ROOT('w1'))
+  expect(list?.find(worktree => worktree.active)?.path).toBe(ROOT('w0'))
 })
 
 /** The contents of the files git reads, by path, as `$.fs` reads them. A path absent is missing. */

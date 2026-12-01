@@ -7,7 +7,7 @@
  * The oldest version of the service this mod accepts. The change that makes
  * the mod rely on something newer in the service raises it.
  */
-export const OLDEST_SERVICE = '0.1.0-alpha.2'
+export const OLDEST_SERVICE = '0.1.0-alpha.12'
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/
 

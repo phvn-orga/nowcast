@@ -53,17 +53,17 @@
     "cost_usd": { "type": "number" },
     "worktrees": {
       "type": "array",
-      "description": "The worktrees the session worked in through Edit, Write and Bash, or by moving its directory into them, the most recent first, at most 16.",
-      "maxItems": 16,
+      "description": "The worktrees the session worked in through Edit, Write and Bash, or by moving its directory into them, the most recent first, at most 16 but for those active or written in.",
       "items": {
         "type": "object",
-        "required": ["path", "repo", "branch", "remote", "written_at"],
+        "required": ["path", "repo", "branch", "remote"],
         "properties": {
           "path": { "type": "string", "description": "The worktree's root." },
           "repo": { "type": "string", "description": "The common git directory, the same for every worktree of a repository." },
           "branch": { "type": ["string", "null"], "description": "The branch at the last work in it, or after a command of the agent that may move it; null on a detached HEAD." },
           "remote": { "type": ["string", "null"], "description": "The origin remote's URL as git has it." },
-          "written_at": { "type": "string", "description": "The last work in it, RFC 3339." },
+          "seen_at": { "type": "string", "description": "The last work in it, read or write, RFC 3339. Absent from an older mod." },
+          "wrote": { "type": "boolean", "description": "Whether the session wrote in it, as far as the mod tells: an Edit or Write, or a Bash call that wrote there, a call in doubt counting as a write. Absent from an older mod." },
           "active": { "type": "boolean", "description": "Whether the session's directory is in it: true for at most one entry, none outside a git worktree. Absent from an older mod." },
           "forge": {
             "type": ["object", "null"],

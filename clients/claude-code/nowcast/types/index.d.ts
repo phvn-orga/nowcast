@@ -140,8 +140,9 @@ export type NowcastWriter = 'main' | 'subagent' | 'workflow'
  * A worktree the session worked in: an `Edit` or `Write` that succeeded, or a
  * Bash call that ran, failed or not, in a directory of it (where it starts,
  * or where a `cd` or `git -C` takes it), of the main loop, a subagent or a
- * workflow's agent; or the session's directory moving into it. Reads do not
- * count.
+ * workflow's agent; or the session's directory moving into it. Read, Grep
+ * and Glob do not count. `wrote` tells a worktree written in from one only
+ * read in.
  */
 export type NowcastWorktree = {
   /** The worktree's root, absolute. */
@@ -158,12 +159,26 @@ export type NowcastWorktree = {
    * key's remote: see `forge`.
    */
   remote: string | null
-  /** The last work in it, RFC 3339. */
-  written_at: string
+  /** The last work in it, read or write, RFC 3339; the list's order. */
+  seen_at: string
+  /**
+   * Whether the session wrote in it: an `Edit` or `Write`, or a Bash call
+   * that wrote there, and true from then on. A Bash call writes nowhere when
+   * Claude Code holds it read-only; otherwise a classifier of its text tells
+   * where, and in doubt it wrote in every directory it runs in. A write
+   * outside those directories is not seen (`wt switch -c`, `ln` into another
+   * worktree). False for the session's directory moving in. True on an entry
+   * an older mod wrote.
+   *
+   * Never the one the cap drops: past 16 entries, the one seen longest ago
+   * leaves among those neither active nor written in, and the list grows
+   * longer when none is left.
+   */
+  wrote: boolean
   /**
    * Whether the session's directory (`$.session.cwd()`) is in it: true for at
    * most one entry, none while that directory is in no git worktree. That
-   * entry is never the one the cap drops. The directory is read again after
+   * entry is never the one the cap drops (see `wrote`). The directory is read again after
    * EnterWorktree, ExitWorktree and Bash calls of the main loop, and at the
    * start and the end of each of its turns. False on an entry an older mod
    * wrote.
@@ -422,7 +437,8 @@ declare module 'claude-code' {
       conversation: NowcastConversation
       /**
        * The worktrees the session worked in, the most recent work first, at
-       * most 16, the one holding the session's directory flagged `active`;
+       * most 16 but for those active or written in (see `wrote`), the one
+       * holding the session's directory flagged `active`;
        * one whose root is gone leaves at the next work, after a command of
        * the agent that may move a branch, or at the start or the end of a
        * turn of the main loop. Absent until the session works in a worktree

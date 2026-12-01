@@ -6,6 +6,7 @@ import type { HttpResponse, On, ProcessSpawnChunk, ProcessSpawnResult } from 'cl
 import { mock } from 'claude-code/testing'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import type { NowcastFlow, NowcastStream, NowcastSubscription } from '../types'
+import { OLDEST_SERVICE } from '../hooks/version'
 
 export const SOCKET = '/run/user/1000/nowcast/nowcast.sock'
 
@@ -238,7 +239,7 @@ export function world(on: On, options: WorldOptions = {}): World {
       return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     await options.versionRead
-    const stdout = `nowcast ${options.version ?? '0.1.0-alpha.2'}\n`
+    const stdout = `nowcast ${options.version ?? OLDEST_SERVICE}\n`
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('process.spawn', async function* (_, e, next) {

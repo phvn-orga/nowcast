@@ -687,7 +687,7 @@ mod tests {
 
         let worktrees = json!([{
             "path": "/lab/r/feature", "repo": "/lab/r/.bare", "branch": "feature",
-            "remote": "git@github.com:o/r.git", "written_at": "2026-11-10T08:58:12Z",
+            "remote": "git@github.com:o/r.git", "seen_at": "2026-11-10T08:58:12Z", "wrote": true,
         }]);
         let out = published(&input(
             &mut state,
