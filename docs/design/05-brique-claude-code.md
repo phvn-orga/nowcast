@@ -436,7 +436,7 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
 | `branch` | Branche courante, `null` en HEAD détaché |
 | `remote` | URL du remote `origin` telle que git l'a, `null` sans lui. Pas la clé forge : voir `forge` |
 | `seen_at` | Dernier passage relevé dans ce worktree, lecture ou écriture |
-| `wrote` | `true` quand la session y a écrit (« Lecture ou écriture ») ; `false` quand elle n'y a que lu, comme l'entrée active d'une session qui n'a encore rien fait |
+| `wrote` | `true` quand la session y a écrit (« Lecture ou écriture ») depuis son début ou depuis que le worktree a été fermé (« Fermer un worktree ») ; `false` quand elle n'y a que lu, comme l'entrée active d'une session qui n'a encore rien fait |
 | `active` | `true` pour le worktree qui contient le répertoire de la session, au plus une entrée ; aucune quand ce répertoire n'est dans aucun worktree git, le consommateur ne montre alors ni PR ni CI. `false` sur une entrée écrite par un mod plus ancien |
 | `forge` | Clé des flux `pr` et `pipelines` de la brique forge, `{remote, branch}` : la branche où `git push` l'enverrait et l'URL de push de ce remote (`02-clients.md`). `null` en HEAD détaché ou sans remote de push ; absent d'une entrée écrite par un mod plus ancien. Le schéma de `claude-code.measure/v1` le décrit |
 | `writers` | Les sortes de boucle qui y sont passées, en lecture comme en écriture (un `Edit` ou un `Write` qui a abouti, une commande Bash ; `main` quand le répertoire de la session y est entré) : `main` (le fil principal), `subagent`, `workflow`. Une boucle est celle d'un workflow quand un `agent.spawn` portant `workflow` a démarré son `agentId`, ou quand une boucle d'un workflow l'a démarrée (`parentAgentId`), à toute profondeur ; tout autre `agentId` est un sous-agent. Absent d'une entrée écrite par un mod plus ancien, et le reste aux écritures suivantes : qui y a écrit avant reste inconnu |
@@ -462,6 +462,25 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
 - **Elle dit qui y est passé** (`writers`). Un long workflow crée beaucoup de worktrees
   et suit lui-même leur CI : un consommateur qui réveille la session à la fin d'un
   pipeline peut ignorer un worktree où seuls les agents d'un workflow sont passés.
+
+### Fermer un worktree
+
+Une fois qu'elle a écrit dans un worktree, la session le garde `wrote: true`
+jusqu'à sa fin. Un consommateur qui montre les worktrees écrits, et réveille la
+session à chaque pipeline qui s'y termine, continue donc longtemps après que le
+travail y est fini. Le mod central lui donne un verbe pour le dire :
+`$.nowcast.closeWorktree({ path })`.
+
+- **Fermer remet `wrote` à `false`.** La prochaine écriture le remet à `true` :
+  reprendre le travail dans ce worktree le ramène.
+- **Rien d'autre ne change.** L'entrée reste dans la liste, avec `seen_at`,
+  `active` et `writers`. Les abonnements forge restent : le mod suit tous les
+  worktrees de la liste, fermés ou non. Le consommateur filtre déjà sur `wrote`.
+- **Un worktree fermé est un worktree seulement lu.** Le plafond de 16 peut le
+  faire sortir, au prochain passage relevé.
+- **Fermer l'entrée active est permis.** Elle reste active, seul `wrote` change.
+- **Un chemin absent de la liste est une erreur** (`unknown_worktree`), que
+  l'appelant peut montrer, pas un appel sans effet.
 
 ### Où la lire
 

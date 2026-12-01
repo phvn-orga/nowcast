@@ -349,7 +349,7 @@ rôles du mod central envers la brique forge et les mods d'affichage revus le
   plus l'ancien flux.
 - **La bibliothèque des mods est `$.nowcast`, un *noun* de l'API plugin ajouté par le
   mod central.** Un mod qui déclare `nowcast` dans ses dépendances reçoit
-  `subscribe`, `unsubscribe`, `refresh`, `refreshBrick`, `refreshForge`, `input`, `last` et `history`, typés par le contrat du mod
+  `subscribe`, `unsubscribe`, `refresh`, `refreshBrick`, `refreshForge`, `closeWorktree`, `input`, `last` et `history`, typés par le contrat du mod
   central. `history` lit l'historique d'un flux après un identifiant
   (`GET /v1/flows/{flow}?after=<id>`) : c'est ainsi qu'un mod qui s'abonne en cours de
   session à un flux déjà suivi lit ce qui a précédé. L'état partagé, lui, ne garde que
