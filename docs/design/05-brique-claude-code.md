@@ -346,9 +346,11 @@ classée en deux étages :
    `isReadOnly` quand Claude Code a tenu la commande exécutée pour une lecture
    seule, par le contrôle qui sert à ses permissions. Présent, la commande lit
    seulement, dans tous ses répertoires.
-2. **Le mod dit où elle écrit.** Sans `isReadOnly` et avec un seul répertoire, elle
-   y écrit. Sans `isReadOnly` et avec plusieurs, le classifieur du mod dit lesquels
-   elle écrit ; elle lit seulement dans les autres.
+2. **Le mod dit où elle écrit.** Sans `isReadOnly`, le classifieur du mod dit
+   lesquels de ses répertoires elle écrit, qu'elle en ait un ou plusieurs ; elle
+   lit seulement dans les autres. `isReadOnly` est prudent : une commande qui ne
+   fait que lire en est souvent privée, d'où ce second étage même pour un seul
+   répertoire.
 
 Le classifieur est fait main, inspiré de l'existant (bash-gate, safe-chains, le
 `command_safety` de Codex). Il est isolé derrière un contrat : une fonction pure qui
@@ -356,7 +358,13 @@ prend la commande et son répertoire de départ, et rend les répertoires qu'ell
 écrit. Il ne dépend de rien d'autre dans le mod : un paquet peut le remplacer en ne
 réécrivant que ce contrat. Un programme qu'il ne connaît pas écrit là où il
 s'exécute. Dans le doute, il compte une écriture : mieux vaut un répertoire lu
-pris pour écrit que l'inverse.
+pris pour écrit que l'inverse. Un chemin qu'il ne sait pas résoudre (une variable
+qu'il ne connaît pas, un chemin construit à l'exécution) compte comme une écriture
+dans tous les répertoires de la commande.
+
+Une écriture hors des répertoires où la commande s'exécute n'est pas vue : `wt
+switch -c` qui crée un autre worktree, un `ln` ou un `mv` vers un autre worktree.
+Le worktree ainsi écrit n'entre dans la liste qu'au premier passage de la session.
 
 Il est validé en local sur un corpus réel de commandes Bash tirées des
 transcriptions, étiqueté à la main. Ce corpus ne va pas dans le dépôt : les tests
@@ -427,7 +435,7 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
 | `repo` | Répertoire git commun, le même pour tous les worktrees d'un dépôt |
 | `branch` | Branche courante, `null` en HEAD détaché |
 | `remote` | URL du remote `origin` telle que git l'a, `null` sans lui. Pas la clé forge : voir `forge` |
-| `seen_at` | Dernier passage relevé dans ce worktree, lecture ou écriture |
+| `seen_at` | Dernier passage relevé dans ce worktree, lecture ou écriture. Absent d'une entrée écrite par un mod plus ancien, qui portait `written_at` |
 | `wrote` | `true` quand la session y a écrit (« Lecture ou écriture ») ; `false` quand elle n'y a que lu, comme l'entrée active d'une session qui n'a encore rien fait. Absent d'une entrée écrite par un mod plus ancien |
 | `active` | `true` pour le worktree qui contient le répertoire de la session, au plus une entrée ; aucune quand ce répertoire n'est dans aucun worktree git, le consommateur ne montre alors ni PR ni CI. `false` sur une entrée écrite par un mod plus ancien |
 | `forge` | Clé des flux `pr` et `pipelines` de la brique forge, `{remote, branch}` : la branche où `git push` l'enverrait et l'URL de push de ce remote (`02-clients.md`). `null` en HEAD détaché ou sans remote de push ; absent d'une entrée écrite par un mod plus ancien. Le schéma de `claude-code.measure/v1` le décrit |
