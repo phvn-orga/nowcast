@@ -166,7 +166,7 @@ n'envoie rien pour cette session.
 | `cache_ttl` | Durée de vie du cache du fil principal, `5m` ou `1h` ; facultatif | transcription (plus bas) |
 | `rate_limits` | Fenêtres de quota de la dernière réponse ; vide hors abonnement | `session.measure`, champ `rateLimits` |
 | `cost_usd` | Coût de la session ; facultatif | `session.measure`, champ `cost.usd` |
-| `worktrees` | Worktrees où la session a travaillé, le plus récent d'abord, celui de son répertoire marqué ; facultatif | `tool.call` (« Les worktrees de la session ») |
+| `worktrees` | Worktrees où la session est passée, le plus récent d'abord, celui de son répertoire marqué, ceux où elle a écrit distingués ; facultatif | `tool.call` (« Les worktrees de la session ») |
 
 `context` et `tokens` ne mesurent pas la même chose. `context` est ce que la prochaine
 requête du fil principal renverra au modèle. `tokens` est tout ce que la session a
@@ -308,8 +308,9 @@ Une session ancrée dans un worktree, souvent le principal sur `main`, peut écr
 dans d'autres par leur chemin sans jamais s'y déplacer. Un consommateur qui suit le
 répertoire de la session, comme une bande qui affiche la PR et la CI de sa branche,
 montre alors la mauvaise. Le mod central relève donc les worktrees où sa session
-travaille, marque celui où se trouve son répertoire, et suit leurs flux forge
-(`02-clients.md`) ; le consommateur choisit lesquels montrer.
+passe, dit pour chacun si elle y a écrit ou seulement lu, marque celui où se trouve
+son répertoire, et suit leurs flux forge (`02-clients.md`) ; le consommateur choisit
+lesquels montrer.
 
 ### Ce qui compte
 
@@ -318,14 +319,15 @@ travaille, marque celui où se trouve son répertoire, et suit leurs flux forge
   worktree. Une lecture par `Read` ne compte pas : une session qui lit `main` pour
   comparer n'y travaille pas.
 - **Une commande Bash qui a tourné**, réussie ou non : une commande en échec
-  (tests rouges, build cassé) est du travail là où elle a tourné. Chaque
+  (tests rouges, build cassé) compte là où elle a tourné. Chaque
   répertoire où elle s'exécute désigne un worktree : celui où elle part (pour un
   sous-agent, le sien), et ceux où un `cd` ou un `git -C` mène un de ses
-  programmes. Une commande refusée n'a pas tourné et ne compte pas.
+  programmes. Elle y écrit ou y lit seulement (« Lecture ou écriture », plus
+  bas). Une commande refusée n'a pas tourné et ne compte pas.
 - **Le répertoire de la session.** Le worktree qui le contient est l'entrée
-  active, relevée dès que le répertoire y entre, comme un travail du fil
-  principal, qu'il y ait écrit ou non : une session qui entre dans un worktree
-  (EnterWorktree) pour seulement y pousser ou y ouvrir une PR l'y trouve. Le mod
+  active, relevée dès que le répertoire y entre, comme un passage du fil
+  principal, en lecture tant que rien n'y écrit : une session qui entre dans un
+  worktree (EnterWorktree) pour seulement y pousser ou y ouvrir une PR l'y trouve. Le mod
   relit ce répertoire à l'entrée dans une conversation (`02-clients.md`), après
   EnterWorktree, ExitWorktree et les appels Bash du fil principal, et au début et à
   la fin de chacun de ses tours : une session montre son worktree avant son premier
@@ -335,15 +337,40 @@ travaille, marque celui où se trouve son répertoire, et suit leurs flux forge
   plugins installés. Rester dans le même worktree ne compte qu'une fois.
 - Un fichier ou un répertoire hors de tout dépôt git ne compte pas.
 
+### Lecture ou écriture
+
+Un `Edit` ou un `Write` qui a abouti écrit dans son worktree. Une commande Bash est
+classée en deux étages :
+
+1. **Claude Code dit si elle écrit.** Le résultat de `tool.call` porte
+   `isReadOnly` quand Claude Code a tenu la commande exécutée pour une lecture
+   seule, par le contrôle qui sert à ses permissions. Présent, la commande lit
+   seulement, dans tous ses répertoires.
+2. **Le mod dit où elle écrit.** Sans `isReadOnly` et avec un seul répertoire, elle
+   y écrit. Sans `isReadOnly` et avec plusieurs, le classifieur du mod dit lesquels
+   elle écrit ; elle lit seulement dans les autres.
+
+Le classifieur est fait main, inspiré de l'existant (bash-gate, safe-chains, le
+`command_safety` de Codex). Il est isolé derrière un contrat : une fonction pure qui
+prend la commande et son répertoire de départ, et rend les répertoires qu'elle
+écrit. Il ne dépend de rien d'autre dans le mod : un paquet peut le remplacer en ne
+réécrivant que ce contrat. Un programme qu'il ne connaît pas écrit là où il
+s'exécute. Dans le doute, il compte une écriture : mieux vaut un répertoire lu
+pris pour écrit que l'inverse.
+
+Il est validé en local sur un corpus réel de commandes Bash tirées des
+transcriptions, étiqueté à la main. Ce corpus ne va pas dans le dépôt : les tests
+du dépôt n'en gardent que des cas anonymisés.
+
 ### Du fichier au worktree
 
 Pour un répertoire qu'il n'a pas encore vu, le mod demande à git la racine du
 worktree et le répertoire git commun (`git rev-parse --show-toplevel
---git-common-dir`), et garde la réponse. À chaque travail relevé, il relit la branche,
+--git-common-dir`), et garde la réponse. À chaque passage relevé, il relit la branche,
 l'URL du remote `origin` et la clé forge de ce worktree : un `git checkout` lancé
-dans un terminal est ainsi pris au travail suivant.
+dans un terminal est ainsi pris au passage suivant.
 
-Pour ne pas lancer jusqu'à sept commandes git à chaque travail, il garde ces réponses
+Pour ne pas lancer jusqu'à sept commandes git à chaque passage, il garde ces réponses
 avec une empreinte des fichiers dont elles dépendent, le SHA-256 de leurs contenus
 (un fichier absent se distingue d'un fichier vide). Une date
 et une taille laisseraient passer deux écritures de même taille dans la même
@@ -363,13 +390,13 @@ milliseconde ; le contenu ne laisse rien passer. Les fichiers :
 Tant que l'empreinte ne change pas, il ne redemande que `@{push}` : sa réponse
 dépend aussi de la branche de suivi distante, qu'un `git push` ou un `git fetch`
 crée ou supprime sans toucher ces fichiers. Un `git checkout` ou un `git config`
-lancé dans un terminal change l'empreinte, et reste pris au travail suivant.
+lancé dans un terminal change l'empreinte, et reste pris au passage suivant.
 
 Il relit aussi les entrées après une commande de son agent qui peut déplacer une
 branche ou changer où `git push` l'envoie : `git switch`, `git checkout`, `git
 branch -m`, `-u` ou `--unset-upstream`, `git push -u`, `gh pr checkout`. Le
 répertoire de la commande, `cd` et `git -C` compris, désigne l'entrée, déjà
-relevée comme un travail (plus haut). Toutes sont relues, sans changer leur rang
+relevée comme un passage (plus haut). Toutes sont relues, sans changer leur rang
 ni leur date, quand ce répertoire reste inconnu, quand un
 `git branch` nomme une autre branche que la courante (un autre worktree peut la
 porter), et après `git worktree add`, `move`, `remove` ou `prune`. Une commande
@@ -385,7 +412,8 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
     "repo": "/home/…/nowcast/.bare",
     "branch": "design-session-worktrees",
     "remote": "git@github.com:phvn-orga/nowcast.git",
-    "written_at": "2026-11-10T08:58:12Z",
+    "seen_at": "2026-11-10T08:58:12Z",
+    "wrote": true,
     "forge": { "remote": "git@github.com:phvn-orga/nowcast.git",
                "branch": "design-session-worktrees" },
     "writers": ["main"],
@@ -399,17 +427,21 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
 | `repo` | Répertoire git commun, le même pour tous les worktrees d'un dépôt |
 | `branch` | Branche courante, `null` en HEAD détaché |
 | `remote` | URL du remote `origin` telle que git l'a, `null` sans lui. Pas la clé forge : voir `forge` |
-| `written_at` | Dernier travail relevé dans ce worktree |
+| `seen_at` | Dernier passage relevé dans ce worktree, lecture ou écriture |
+| `wrote` | `true` quand la session y a écrit (« Lecture ou écriture ») ; `false` quand elle n'y a que lu, comme l'entrée active d'une session qui n'a encore rien fait. Absent d'une entrée écrite par un mod plus ancien |
 | `active` | `true` pour le worktree qui contient le répertoire de la session, au plus une entrée ; aucune quand ce répertoire n'est dans aucun worktree git, le consommateur ne montre alors ni PR ni CI. `false` sur une entrée écrite par un mod plus ancien |
 | `forge` | Clé des flux `pr` et `pipelines` de la brique forge, `{remote, branch}` : la branche où `git push` l'enverrait et l'URL de push de ce remote (`02-clients.md`). `null` en HEAD détaché ou sans remote de push ; absent d'une entrée écrite par un mod plus ancien. Le schéma de `claude-code.measure/v1` le décrit |
-| `writers` | Les sortes de boucle qui y ont travaillé (un `Edit` ou un `Write` qui a abouti, une commande Bash ; `main` quand le répertoire de la session y est entré) : `main` (le fil principal), `subagent`, `workflow`. Une boucle est celle d'un workflow quand un `agent.spawn` portant `workflow` a démarré son `agentId`, ou quand une boucle d'un workflow l'a démarrée (`parentAgentId`), à toute profondeur ; tout autre `agentId` est un sous-agent. Absent d'une entrée écrite par un mod plus ancien, et le reste aux écritures suivantes : qui y a écrit avant reste inconnu |
+| `writers` | Les sortes de boucle qui y sont passées, en lecture comme en écriture (un `Edit` ou un `Write` qui a abouti, une commande Bash ; `main` quand le répertoire de la session y est entré) : `main` (le fil principal), `subagent`, `workflow`. Une boucle est celle d'un workflow quand un `agent.spawn` portant `workflow` a démarré son `agentId`, ou quand une boucle d'un workflow l'a démarrée (`parentAgentId`), à toute profondeur ; tout autre `agentId` est un sous-agent. Absent d'une entrée écrite par un mod plus ancien, et le reste aux écritures suivantes : qui y a écrit avant reste inconnu |
 
-- **Triée par travail**, le plus récent d'abord.
-- **Au plus 16 worktrees.** Au-delà, celui dont le dernier travail est le plus
-  ancien sort, jamais l'entrée active. Aucun délai : une fenêtre de temps (les worktrees des dix dernières
-  minutes, par exemple) est l'affaire du consommateur, qui a les dates.
+- **Triée par passage** (`seen_at`), le plus récent d'abord.
+- **16 worktrees seulement lus au plus.** Au-delà, l'entrée seulement lue et non
+  active dont le dernier passage est le plus ancien sort. Une entrée active ou
+  `wrote: true` ne sort jamais : la liste peut dépasser 16 entrées quand la session
+  écrit dans plus de 16 worktrees, ce qui reste rare. Aucun délai : une fenêtre de
+  temps (les worktrees des dix dernières minutes, par exemple) est l'affaire du
+  consommateur, qui a les dates.
 - **Un worktree dont la racine n'existe plus sort de la liste**, quoi qui l'ait
-  supprimé : vérifié à chaque travail relevé, à chaque relecture, et au début et
+  supprimé : vérifié à chaque passage relevé, à chaque relecture, et au début et
   à la fin de chaque tour du fil principal. Les tours prennent ce qu'aucune
   commande relevée ne dit : `wt remove`, qui supprime en arrière-plan, un terminal,
   une autre session. Le contrôle ne demande que l'existence de chaque racine, sans
@@ -419,9 +451,9 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
   lui-même.
 - **Elle appartient à la session.** Après un `/clear`, la nouvelle session part
   d'une liste vide. Un rechargement du mod la retrouve dans son état.
-- **Elle dit qui y a travaillé** (`writers`). Un long workflow crée beaucoup de worktrees
+- **Elle dit qui y est passé** (`writers`). Un long workflow crée beaucoup de worktrees
   et suit lui-même leur CI : un consommateur qui réveille la session à la fin d'un
-  pipeline peut ignorer un worktree où seuls les agents d'un workflow ont travaillé.
+  pipeline peut ignorer un worktree où seuls les agents d'un workflow sont passés.
 
 ### Où la lire
 
@@ -429,7 +461,11 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
   Elle y est tenue que la brique claude-code soit activée ou non.
 - **Dans la session publiée par la brique**, champ `worktrees` de
   `claude-code.session/v1`, pour une autre session ou un tableau de bord. Le mod
-  l'envoie avec ses mesures ; la brique la recopie sans l'interpréter.
+  l'envoie avec ses mesures ; la brique la recopie sans l'interpréter. Le service
+  valide chaque mesure contre `claude-code.measure/v1` : `seen_at` et `wrote` y
+  entrent, `written_at` n'y est plus requis et la limite de 16 entrées saute, sans
+  v2 tant que nowcast est en alpha. Le service sort d'abord ; le mod relève ensuite
+  `OLDEST_SERVICE`.
 - **Les flux forge d'un worktree, dans les abonnements du mod central.** Brique
   forge activée, il s'abonne aux flux `pr` et `pipelines` de la clé de chaque
   entrée, sous les noms `worktree-pr:<path>` et `worktree-pipelines:<path>`
@@ -439,9 +475,14 @@ relecture fait sortir toute entrée dont le worktree n'existe plus. La brique gi
 
 ### Limites connues
 
-- **Une commande Bash qui ne fait que lire compte.** Un `git -C ../main log` lancé
-  pour comparer relève `main` : il faudrait analyser la commande pour savoir si
-  elle écrit.
+- **`isReadOnly` porte sur la ligne entière.** `git -C ../main log && touch f`
+  n'est pas une lecture seule : le classifieur décide alors pour `main`, et peut
+  le compter comme écrit.
+- **Le classifieur peut se tromper.** Il penche vers l'écriture : un programme
+  inconnu, une commande construite à l'exécution (`eval`, `$(...)` qui donne un
+  chemin) font passer un répertoire lu pour écrit. Une écriture qu'il ne voit pas
+  (un programme connu qui écrit par un chemin qu'il ne lit pas) reste possible :
+  le corpus local la mesure.
 - **Les agents d'un workflow ne sont connus qu'en mémoire.** Après un rechargement
   du mod en plein workflow, le travail de ses agents compte comme `subagent` :
   la session est réveillée comme avant `writers`.
