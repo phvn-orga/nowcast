@@ -9,7 +9,7 @@
 // knows only reads writes nothing, and any other program writes where it
 // runs. In doubt, a write.
 
-import { argv, basename, gitCommand, resolveDir, simpleCommands } from './actions'
+import { GIT_VALUED, KEYWORDS, argv, basename, gitCommand, resolveDir, simpleCommands } from './actions'
 
 /**
  * What a command line may write: `paths`, files or directories, absolute;
@@ -22,15 +22,15 @@ export type Writes = { paths: string[]; elsewhere: boolean }
 const READERS = new Set([
   '', ':', '[', '[[', '}', 'basename', 'break', 'cat', 'cmp', 'column', 'comm', 'continue', 'cut', 'date', 'df',
   'diff', 'dirname', 'done', 'du', 'echo', 'egrep', 'esac', 'exit', 'export', 'false', 'fgrep', 'fi',
-  'file', 'fold', 'for', 'free', 'grep', 'head', 'hexdump', 'iconv', 'id', 'javap', 'jq', 'kill',
+  'file', 'fold', 'for', 'free', 'grep', 'head', 'hexdump', 'id', 'javap', 'jq', 'kill',
   'less', 'local', 'ls', 'lsb_release', 'lsof', 'lspci', 'man', 'md5sum', 'nl', 'nproc', 'od',
   'paste', 'pdfinfo', 'pgrep', 'pkill', 'printenv', 'printf', 'ps', 'pwd', 'read', 'readlink',
   'realpath', 'return', 'rev', 'rg', 'seq', 'set', 'sha256sum', 'shift', 'sleep', 'ss', 'stat',
   'strings', 'tail', 'test', 'tr', 'trap', 'true', 'type', 'uname', 'uniq', 'unset', 'uptime', 'wait',
-  'wc', 'which', 'whoami', 'xxd', 'yq', 'case', 'in', 'then', 'fi', 'shellcheck', 'actionlint', 'ssh',
-  'gh', 'brew', 'rustup', 'systemctl', 'journalctl', 'mypy', 'command', 'source', '.', 'col', 'tac',
+  'wc', 'which', 'whoami', 'case', 'in', 'then', 'fi', 'shellcheck', 'actionlint', 'ssh',
+  'gh', 'brew', 'rustup', 'systemctl', 'journalctl', 'mypy', 'command', 'col', 'tac',
   'base64', 'bc', 'xdg-open', 'sha1sum', 'cksum', 'numfmt', 'expr', 'hostname', 'tty', 'groups', 'locale',
-  'depcruise', 'iw', 'ip', 'lscpu', 'lsblk', 'getent', 'dig', 'host', 'ping', 'dpkg-deb', 'apt-cache', 'tput', 'stty',
+  'depcruise', 'iw', 'ip', 'lscpu', 'lsblk', 'getent', 'dig', 'host', 'ping', 'apt-cache', 'tput', 'stty',
 ])
 
 /** The git subcommands that change neither the worktree, its index nor its refs. */
@@ -94,7 +94,7 @@ export function commandWrites(command: string, cwd: string | undefined, home?: s
       if (op.includes('>') && !(op.endsWith('&') && /^(\d+|-)$/.test(target))) write(dir, target)
     }
     // `command -v name` looks a name up.
-    const first = words.findIndex(word => !/^[A-Za-z_]\w*\+?=/.test(word))
+    const first = words.findIndex(word => !KEYWORDS.includes(word) && !/^[A-Za-z_]\w*\+?=/.test(word))
     if (words[first] === 'command' && ['-v', '-V'].includes(words[first + 1] ?? '')) continue
     let args = argv(words)
     // A program held in a variable: `$B daemon`, `ab="agent-browser --session x"; $ab open`.
@@ -171,7 +171,8 @@ function programWrites(program: string, args: string[]): Target[] {
   if (READERS.has(program)) return program === 'gh' ? ghWrites(args) : []
   // Asking a program how to call it, or what it is, writes nothing.
   const own = args.includes('--') ? args.slice(0, args.indexOf('--')) : args
-  if (own.some(arg => arg === '--help' || arg === '-h') || (args.length > 0 && args.every(arg => ['--version', '-V', '-version', 'version', 'help'].includes(arg)))) return []
+  // A lone `-h`: elsewhere it often means something else (`chown -h`, `sort -h`).
+  if (own.includes('--help') || (args.length === 1 && args[0] === '-h') || (args.length > 0 && args.every(arg => ['--version', '-V', '-version', 'version', 'help'].includes(arg)))) return []
   switch (program) {
     case 'sed':
       return has('-i', '--in-place') || args.some(arg => /^-[a-zA-Z]*i/.test(arg)) ? sedFiles(args) : []
@@ -223,6 +224,15 @@ function programWrites(program: string, args: string[]): Target[] {
         ? []
         : [RUN_DIR]
     }
+    case 'yq':
+      return has('-i', '--inplace') ? sedFiles(args) : []
+    case 'iconv':
+      return valueOf('-o', '--output') === undefined ? [] : [valueOf('-o', '--output') as string]
+    case 'xxd':
+      return has('-r') && operands.length > 1 ? [operands.at(-1) as string] : []
+    case 'dpkg-deb':
+      if (has('-x', '--extract', '-X', '--vextract', '-R', '--raw-extract')) return [operands.at(-1) ?? RUN_DIR]
+      return has('-b', '--build') ? [RUN_DIR] : []
     case 'pdftotext':
       return operands.length > 1 && operands[1] !== '-' ? [operands[1] as string] : []
     case 'convert':
@@ -271,8 +281,12 @@ function programWrites(program: string, args: string[]): Target[] {
       return runWrites(args)
     case 'uv':
       return operands[0] === 'run' ? runWrites(args.slice(args.indexOf('run') + 1)) : [RUN_DIR]
-    case 'xargs':
-      return runWrites(args)
+    case 'xargs': {
+      // The program's operands come from its input: one that is not a reader writes where it runs.
+      const at = xargsProgram(args)
+      if (at < 0 || READERS.has(basename(args[at] as string))) return []
+      return [...runWrites(args.slice(at)), RUN_DIR]
+    }
     case 'bash':
     case 'sh':
     case 'zsh':
@@ -321,8 +335,9 @@ function findRoots(args: string[]): Target[] {
 }
 
 function tarWrites(args: string[]): Target[] {
-  const mode = (args.find(arg => !arg.startsWith('--')) ?? '').replace(/^-/, '')
-  const option = (short: string, long: string) => args.includes(`-${short}`) || args.includes(`--${long}`) || /^[a-zA-Z]+$/.test(mode) && mode.includes(short)
+  // Short options come grouped anywhere (`-C out -xzf a.tgz`), or as a first word without a dash (`xzf`).
+  const groups = args.filter((arg, i) => /^-[a-zA-Z]+$/.test(arg) || (i === 0 && /^[a-zA-Z]+$/.test(arg)))
+  const option = (short: string, long: string) => args.includes(`--${long}`) || groups.some(group => group.includes(short))
   const file = (() => {
     for (let i = 0; i < args.length; i++) {
       const arg = args[i] as string
@@ -332,8 +347,10 @@ function tarWrites(args: string[]): Target[] {
     }
     return undefined
   })()
-  if (option('x', 'extract')) {
-    const c = args.indexOf('-C')
+  if (option('x', 'extract') || option('x', 'get')) {
+    const c = args.findIndex(arg => arg === '-C' || arg === '--directory')
+    const long = args.find(arg => arg.startsWith('--directory='))
+    if (long !== undefined) return [long.slice('--directory='.length)]
     return [c >= 0 && args[c + 1] !== undefined ? (args[c + 1] as string) : RUN_DIR]
   }
   if (option('c', 'create') || option('r', 'append') || option('u', 'update')) return file === undefined || file === '-' ? [] : [file]
@@ -386,7 +403,7 @@ function gitWrites(args: string[]): Target[] {
   const { sub, rest } = gitCommand(args, undefined)
   // `-C a -C b` runs in `a/b`; left to resolve from where git runs.
   let where: Target = RUN_DIR
-  for (let i = 0; i < args.length && (args[i] as string).startsWith('-'); i++) {
+  for (let i = 0; i < args.length && (args[i] as string).startsWith('-'); i += GIT_VALUED.includes(args[i] as string) ? 2 : 1) {
     if (args[i] !== '-C' || args[i + 1] === undefined) continue
     const next = args[i + 1] as string
     where = where === RUN_DIR || next.startsWith('/') || next.startsWith('~') ? next : `${where as string}/${next}`
@@ -451,14 +468,19 @@ function dockerWrites(args: string[]): Target[] {
     return long === undefined ? [] : [long.slice('--output='.length)]
   }
   if (sub === 'run') {
-    // A mounted host directory may be written.
+    // A mounted host path may be written; a named volume is not one.
     const mounts: Target[] = []
     for (let i = 0; i < args.length; i++) {
-      if (args[i] === '-v' || args[i] === '--volume') {
-        const host = (args[i + 1] ?? '').split(':')[0] as string
-        const options = (args[i + 1] ?? '').split(':')[2] ?? ''
-        if (host.startsWith('/') && !options.split(',').includes('ro')) mounts.push(host)
-        i++
+      const arg = args[i] as string
+      const volume = arg === '-v' || arg === '--volume' ? args[++i] : arg.startsWith('--volume=') ? arg.slice(9) : undefined
+      const mount = arg === '--mount' ? args[++i] : arg.startsWith('--mount=') ? arg.slice(8) : undefined
+      if (volume !== undefined) {
+        const [host = '', , options = ''] = volume.split(':')
+        if (/^[/.~$]/.test(host) && !options.split(',').includes('ro')) mounts.push(host)
+      } else if (mount !== undefined) {
+        const fields = Object.fromEntries(mount.split(',').map(field => [field.split('=')[0], field.split('=')[1] ?? '']))
+        const host = fields.src ?? fields.source
+        if (fields.type === 'bind' && host !== undefined && !('readonly' in fields) && !('ro' in fields)) mounts.push(host)
       }
     }
     return mounts
@@ -498,7 +520,17 @@ function packageWrites(args: string[]): Target[] {
   return [RUN_DIR]
 }
 
-/** A program that runs the program its operands name (`npx biome check`, `xargs rm`). */
+/** Where the program `xargs` runs starts in its arguments, -1 without one. */
+function xargsProgram(args: string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string
+    if (['-I', '-n', '-P', '-L', '-d', '-s', '-a', '-E', '--max-args', '--max-procs', '--delimiter', '--arg-file'].includes(arg)) i++
+    else if (!arg.startsWith('-')) return i
+  }
+  return -1
+}
+
+/** A program that runs the program its operands name (`npx biome check`, `uv run pytest`). */
 function runWrites(args: string[]): Target[] {
   const at = args.findIndex(arg => !arg.startsWith('-'))
   if (at < 0) return []

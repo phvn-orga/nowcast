@@ -63,3 +63,46 @@ test('a part not known cuts the path before it', () => {
 test('a loop writes the names it reads where it runs', () => {
   expect(paths('for f in *.md; do sed -i s/a/b/ "$f"; done')).toEqual([CWD])
 })
+
+test('a program fed its operands by xargs writes where it runs, unless it only reads', () => {
+  expect(paths("find . -name '*.o' | xargs rm -f")).toEqual([CWD])
+  expect(paths('git diff --name-only | xargs -n 1 touch')).toEqual([CWD])
+  expect(paths('git ls-files | xargs grep -n x')).toEqual([])
+})
+
+test('docker run writes the host paths it mounts, but read-only ones and named volumes', () => {
+  expect(paths('docker run --rm -v "$PWD":/src img make')).toEqual([CWD])
+  expect(paths('docker run --mount type=bind,src=/lab/repo/feature,dst=/src img')).toEqual(['/lab/repo/feature'])
+  expect(paths('docker run -v /data:/data:ro -v cache:/cache img')).toEqual([])
+})
+
+test('tar extracts wherever its mode letters stand', () => {
+  expect(paths('tar -C out -xzf a.tgz')).toEqual([`${CWD}/out`])
+  expect(paths('tar xzf a.tgz --directory=/tmp/x')).toEqual(['/tmp/x'])
+  expect(paths('tar -tzf a.tgz')).toEqual([])
+})
+
+test('a program that writes only with some options is no reader', () => {
+  expect(paths(`yq -i '.a = 1' config.yaml`)).toEqual([`${CWD}/config.yaml`])
+  expect(paths('yq .a config.yaml')).toEqual([])
+  expect(paths('iconv -f latin1 -t utf8 -o out.txt in.txt')).toEqual([`${CWD}/out.txt`])
+  expect(paths('source ./env.sh')).toEqual([CWD])
+})
+
+test('git -C after an option with a value still names where git writes', () => {
+  expect(paths('git -c user.name=x -C /lab/repo/feature commit -m y')).toEqual(['/lab/repo/feature'])
+})
+
+test('-h asks for help only alone; --help anywhere', () => {
+  expect(paths('chown -h me link')).toEqual([`${CWD}/link`])
+  expect(paths('sort -h -o out.txt in')).toEqual([`${CWD}/out.txt`])
+  expect(paths('rm --help')).toEqual([])
+})
+
+test('command -v after a keyword looks a name up', () => {
+  expect(paths('if command -v make >/dev/null; then echo y; fi')).toEqual([])
+})
+
+test('the commands of a substitution in an array assignment are read', () => {
+  expect(paths('files=($(rm -rf out)); echo')).toEqual([`${CWD}/out`])
+})

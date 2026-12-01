@@ -141,7 +141,7 @@ class Parser {
         word = `${word ?? ''}\`...\``
       } else if (c === '(' && word !== null && /^[A-Za-z_]\w*\+?=$/.test(word)) {
         // An array assignment, `A=(a b)` or `A+=(c)`: its words are values, not commands.
-        word += this.array()
+        word += this.array(depth)
       } else if ((c === '<' || c === '>') && after === '(') {
         // A process substitution, `<(...)`: its commands run, the word stands for a file.
         this.i += 2
@@ -226,13 +226,24 @@ class Parser {
     return this.s.slice(start, this.i)
   }
 
-  /** The parenthesised values of an array assignment, quotes kept as written. */
-  private array(): string {
+  /**
+   * The parenthesised values of an array assignment, quotes kept as written;
+   * the commands of a substitution in them are read as such.
+   */
+  private array(depth: number): string {
     const start = this.i
     this.i++
     while (this.i < this.s.length && this.s[this.i] !== ')') {
       const c = this.s[this.i] as string
-      if (c === "'" || c === '"') {
+      const after = this.s[this.i + 1]
+      if (c === '$' && after === '(' && this.s[this.i + 2] === '(') this.arithmetic()
+      else if (c === '$' && after === '(') {
+        this.i += 2
+        this.commands(depth + 1, ')')
+      } else if (c === '`') {
+        this.i++
+        this.commands(depth + 1, '`')
+      } else if (c === "'" || c === '"') {
         const end = this.s.indexOf(c, this.i + 1)
         this.i = end === -1 ? this.s.length : end + 1
       } else this.i += c === '\\' ? 2 : 1
@@ -270,7 +281,7 @@ const WRAPPERS: Record<string, string[]> = {
 }
 
 /** Shell keywords that open a command of a compound one (`then git push`). */
-const KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']
+export const KEYWORDS = ['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{']
 
 /** The program and its arguments: keywords, environment assignments and wrappers left out. */
 export function argv(words: string[]): string[] {
@@ -433,7 +444,7 @@ export function isUrl(destination: string): boolean {
   return destination.includes('://') || /^[^/]*@[^/:]+:/.test(destination)
 }
 
-const GIT_VALUED = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix']
+export const GIT_VALUED = ['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix']
 const PUSH_VALUED = ['-o', '--push-option', '--receive-pack', '--exec', '--repo']
 
 /** `git [options] <sub> <rest...>` run in `cwd`: its subcommand, what follows it, and the directory `-C` gives. */

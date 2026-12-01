@@ -153,13 +153,14 @@ function marked<R extends { deny?: string; isError?: true }>($: $, file: string,
 
 /**
  * The worktrees a command Claude Code does not hold read-only wrote in, as
- * `writes.ts` tells: those holding a path it writes, every one when it may
- * write a place it does not name.
+ * `writes.ts` tells: those holding a path it writes, or under one (a glob
+ * cut to the directory above the worktrees), every one when it may write a
+ * place it does not name.
  */
 function writtenIn(command: string, cwd: string | undefined, home: string | undefined): Wrote {
   const { paths, elsewhere } = commandWrites(command, cwd, home)
   if (elsewhere) return EVERYWHERE
-  return root => paths.some(path => path === root || path.startsWith(`${root}/`))
+  return root => paths.some(path => path === root || path.startsWith(`${root}/`) || root.startsWith(`${path}/`) || path === '/')
 }
 
 /** Reads the session's directory again after a call of the main loop; the call's result unchanged. */

@@ -555,6 +555,17 @@ test('a Bash call that only reads lists its worktree as read in; one that writes
   expect(await wrote()).toEqual({ [ROOT('main')]: true, [ROOT('feature')]: false })
 })
 
+test('a write cut to a directory above the worktrees writes in each of them', async ($, on) => {
+  const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
+  on('session.cwd', () => ({ value: '/tmp' }))
+  tools(on)
+  await $.session.start(START)
+
+  await bash($, `cd ${ROOT('main')} && rm -rf /lab/nowcast/*/target`)
+
+  expect((await listed(w))?.map(it => it.wrote)).toEqual([true])
+})
+
 test('a command Claude Code holds read-only writes nowhere; one the classifier cannot place, everywhere it runs', async ($, on) => {
   const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
   on('session.cwd', () => ({ value: '/tmp' }))
