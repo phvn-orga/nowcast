@@ -1,8 +1,9 @@
 // What the nowcast mod gives other mods: the `$.nowcast` noun, to subscribe,
 // unsubscribe, ask for a refresh or read a flow's last value or history from
-// the service, or close one of the session's worktrees, and its state (`$.state`, plugin `nowcast`), where every
-// subscription and every flow the session receives lands. A mod using either
-// lists `nowcast` under `dependencies` in its `plugin.json`.
+// the service, or close one of the session's worktrees, and its state
+// (`$.state`, plugin `nowcast`), where every subscription and every flow the
+// session receives lands. A mod using either lists `nowcast` under
+// `dependencies` in its `plugin.json`.
 //
 // A consumer asks for a flow and reads its updates, nothing more: this mod
 // keeps each subscription until it is unsubscribed, retries what the service
@@ -165,11 +166,11 @@ export type NowcastWorktree = {
    * Whether the session wrote in it since the session started or since it
    * was last closed (`Nowcast.closeWorktree`): an `Edit` or `Write`, or a
    * Bash call that wrote there, and true from then on until it is closed. A
-   * Bash call writes nowhere when Claude Code holds it read-only; otherwise a classifier of its text tells
-   * where, and in doubt it wrote in every directory it runs in. A write
-   * outside those directories is not seen (`wt switch -c`, `ln` into another
-   * worktree). False for the session's directory moving in. True on an entry
-   * an older mod wrote.
+   * Bash call writes nowhere when Claude Code holds it read-only; otherwise
+   * a classifier of its text tells where, and in doubt it wrote in every
+   * directory it runs in. A write outside those directories is not seen (`wt
+   * switch -c`, `ln` into another worktree). False for the session's
+   * directory moving in. True on an entry an older mod wrote.
    *
    * Never the one the cap drops: past 16 entries, the one seen longest ago
    * leaves among those neither active nor written in, and the list grows
@@ -330,6 +331,10 @@ export type Nowcast = {
    * forge subscriptions; the cap may now drop it. Answers once the list
    * holds the change. A path the list does not hold answers
    * `unknown_worktree`, one that is not a string `invalid_request`.
+   *
+   * The answer waits for this mod's write of `worktrees` in progress: a
+   * `state.set` hook on that key that awaits it never returns, and holds
+   * every later change of the list. Such a hook calls it without awaiting.
    *
    * @example
    * // A cross on a written-in worktree's line.

@@ -46,7 +46,7 @@ type $ = EngineInterface
 const WORKTREES = { plugin: 'nowcast', key: 'worktrees' } as const
 /**
  * The most worktrees kept: past it, the one seen longest ago leaves, never
- * the active one nor one the session wrote in.
+ * the active one nor one written in since it was last closed (`wrote`).
  */
 export const MAX_WORKTREES = 16
 const GIT_TIMEOUT_MS = 5_000
@@ -379,7 +379,8 @@ async function worked(
 
 /**
  * `list` within `MAX_WORKTREES`: the entry seen longest ago leaves, never the
- * active one nor one written in; with only those left, the list stays longer.
+ * active one nor one written in (`wrote`); with only those left, the list
+ * stays longer.
  */
 function capped(list: NowcastWorktree[]): NowcastWorktree[] {
   if (list.length <= MAX_WORKTREES) return list
