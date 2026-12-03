@@ -37,7 +37,8 @@ const ANSWER: Duration = Duration::from_secs(10);
 
 struct Running {
     child: Child,
-    stdin: ChildStdin,
+    /// The brick's input, `None` once closed.
+    stdin: Option<ChildStdin>,
     /// The frames of standard output, read by a task so that waiting on them
     /// with a timeout never cuts a frame. Closes at the end of the output.
     frames: UnboundedReceiver<Result<Vec<u8>, String>>,
@@ -65,7 +66,7 @@ impl Running {
         });
         Self {
             child,
-            stdin,
+            stdin: Some(stdin),
             frames,
         }
     }
@@ -79,11 +80,17 @@ impl Running {
     }
 
     async fn send(&mut self, msg: &ServiceMessage) {
-        self.stdin
+        let stdin = self.stdin.as_mut().expect("the brick's input is open");
+        stdin
             .write_all(&reference::encode_service(msg))
             .await
             .expect("the brick reads its input");
-        self.stdin.flush().await.unwrap();
+        stdin.flush().await.unwrap();
+    }
+
+    /// Closes the brick's input.
+    fn close_input(&mut self) {
+        self.stdin = None;
     }
 
     /// The next message, `None` once the output is closed.
@@ -238,6 +245,16 @@ pub async fn shutdown_ends_the_brick<S: BrickSubject>() {
     brick.exit().await;
 }
 
+/// At the end of its input, without `shutdown`, the brick exits as on
+/// `shutdown`.
+pub async fn end_of_input_ends_the_brick<S: BrickSubject>() {
+    let mut brick = Running::ready::<S>().await;
+    brick.subscribe::<S>(1).await;
+    brick.close_input();
+    while brick.try_recv(ANSWER).await.is_some() {}
+    brick.exit().await;
+}
+
 /// Runs the brick-side rules of contract section 4 against a brick executable.
 #[macro_export]
 macro_rules! brick_suite {
@@ -257,6 +274,7 @@ macro_rules! brick_suite {
                     release_gets_no_answer,
                     refresh_scope_gets_no_answer,
                     shutdown_ends_the_brick,
+                    end_of_input_ends_the_brick,
                 ]
             );
         }

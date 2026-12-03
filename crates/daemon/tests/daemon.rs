@@ -792,9 +792,9 @@ async fn a_subscription_keeps_an_unused_daemon_until_its_anchor_dies() {
 }
 
 /// A brick written in `sh`, declared as the probe: it answers `hello` with
-/// `ready` at once, records everything the service sends it in `input`, and
-/// on `SIGTERM` writes to `log` whether `shutdown` had arrived before, then
-/// exits.
+/// `ready` at once, records everything the service sends it in `input`,
+/// ignores the end of that input, and on `SIGTERM` writes to `log` whether
+/// `shutdown` had arrived before, then exits.
 fn link_recording_brick(dirs: &Dirs, input: &Path, log: &Path) {
     let bricks = dirs.config().join("bricks");
     fs::create_dir_all(&bricks).unwrap();
@@ -805,11 +805,13 @@ fn link_recording_brick(dirs: &Dirs, input: &Path, log: &Path) {
     std::os::unix::fs::symlink(schemas, bricks.join("schemas")).unwrap();
     // `ready` is a length of 12 then the map {"v": 1, "t": "ready"}. A
     // background job reads /dev/null: it gets the input through descriptor 3.
+    // `sleep` keeps the brick waiting once `cat` has seen the end of the input.
     let script = r#"
         trap 'if grep -qa shutdown "$1"; then echo after-shutdown; else echo before-shutdown; fi >> "$0"; exit 0' TERM
         printf '\014\000\000\000\202\241v\001\241t\245ready'
         exec 3<&0
         cat <&3 > "$1" &
+        sleep 1000 &
         wait
     "#;
     let manifest = format!(
