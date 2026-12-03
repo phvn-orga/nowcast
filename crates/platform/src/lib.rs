@@ -21,10 +21,25 @@
 //! (`[target.'cfg(unix)'.dependencies]`, `[target.'cfg(windows)'.dependencies]`).
 
 use std::io;
+use std::sync::OnceLock;
+
+mod dirs;
 
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 #[cfg_attr(windows, path = "windows/mod.rs")]
 mod sys;
+
+pub use dirs::Dirs;
+/// The running system's implementations: [`SystemDirs`] on every system,
+/// and on Linux the `xdg` module, the rules its directories follow.
+pub use sys::*;
+
+/// The running system's directories, built from the environment on the
+/// first call and kept for the process.
+pub fn dirs() -> &'static SystemDirs {
+    static DIRS: OnceLock<SystemDirs> = OnceLock::new();
+    DIRS.get_or_init(SystemDirs::from_env)
+}
 
 /// The error of a `part` not yet written for the running system.
 pub fn unsupported(part: &str) -> io::Error {

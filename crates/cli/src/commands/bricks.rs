@@ -9,7 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nowcast_discovery::{DiscoveryConfig, load_manifest, native_dir_from_env, write_native};
+use nowcast_discovery::{load_manifest, write_native};
+use nowcast_platform::Dirs;
 use nowcast_supervisor::SELF;
 use nowcast_traits::BrickDeclaration;
 use nowcast_types::BrickName;
@@ -61,7 +62,7 @@ pub fn enable(
             eprintln!("nowcast: {e}; {name} enabled all the same (--force)");
         }
     }
-    nowcast_discovery::enable(&bricks, &declaration)
+    nowcast_discovery::enable(nowcast_platform::dirs(), &bricks, &declaration)
         .map_err(|e| CliError::Usage(format!("cannot enable {brick}: {e}")))?;
     if let Some(name) = unconfigured {
         eprintln!(
@@ -104,7 +105,9 @@ fn native_declaration(name: &str) -> Result<Option<PathBuf>, CliError> {
     let Some(native) = native::find(name) else {
         return Ok(None);
     };
-    let dir = native_dir_from_env().map_err(|e| CliError::Usage(e.to_string()))?;
+    let dir = nowcast_platform::dirs()
+        .native_dir()
+        .map_err(|e| CliError::Usage(e.to_string()))?;
     write_native(&dir, &native.files)
         .map(Some)
         .map_err(CliError::Io)
@@ -237,8 +240,8 @@ fn link(name: &str) -> Result<PathBuf, CliError> {
 }
 
 fn bricks_dir() -> Result<std::path::PathBuf, CliError> {
-    DiscoveryConfig::from_env()
-        .map(|config| config.bricks)
+    nowcast_platform::dirs()
+        .bricks_dir()
         .map_err(|e| CliError::Usage(e.to_string()))
 }
 

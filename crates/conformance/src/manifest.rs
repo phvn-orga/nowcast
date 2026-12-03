@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use nowcast_platform::Dirs;
 use nowcast_traits::BrickDeclaration;
 use nowcast_types::BrickName;
 
@@ -82,7 +83,9 @@ pub fn resolves_a_relative_command<S: ManifestSubject>() {
 pub fn resolves_through_a_link<S: ManifestSubject>() {
     let elsewhere = tempfile::tempdir().unwrap();
     let link = elsewhere.path().join("forge.toml");
-    std::os::unix::fs::symlink(dir().join("forge.toml"), &link).unwrap();
+    nowcast_platform::dirs()
+        .link(&dir().join("forge.toml"), &link)
+        .unwrap();
     let forge = S::load(&link).expect("a linked file loads");
     assert_eq!(
         Path::new(&forge.command[0]),
@@ -112,7 +115,9 @@ pub fn runs_in_the_file_directory<S: ManifestSubject>() {
     assert_eq!(forge.dir, dir());
     let elsewhere = tempfile::tempdir().unwrap();
     let link = elsewhere.path().join("forge.toml");
-    std::os::unix::fs::symlink(dir().join("forge.toml"), &link).unwrap();
+    nowcast_platform::dirs()
+        .link(&dir().join("forge.toml"), &link)
+        .unwrap();
     assert_eq!(S::load(&link).unwrap().dir, dir());
 }
 

@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 nowcast-discovery = { path = "../discovery" }
 nowcast-identity = { path = "../identity" }
+nowcast-platform = { path = "../platform" }
 nowcast-router = { path = "../router" }
 nowcast-server = { path = "../server" }
 nowcast-sessions = { path = "../sessions" }

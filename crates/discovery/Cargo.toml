@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 jsonschema = { version = "0.60.2", default-features = false }
 notify = "8.2.1"
+nowcast-platform = { path = "../platform" }
 nowcast-traits = { path = "../traits" }
 nowcast-types = { path = "../types" }
 semver = "1.0.28"

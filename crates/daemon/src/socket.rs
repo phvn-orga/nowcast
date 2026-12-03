@@ -1,7 +1,6 @@
 //! The listening socket: the one systemd passes on socket activation, or one
-//! the daemon binds itself under `$XDG_RUNTIME_DIR/nowcast/`.
+//! the daemon binds itself at the system's default path.
 
-use std::ffi::OsString;
 use std::fs::{self, DirBuilder, Permissions};
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
@@ -9,14 +8,10 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt}
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
+use nowcast_platform::Dirs;
 use rustix::fs::Mode;
 use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::process::{geteuid, umask};
-
-/// The socket's directory under `$XDG_RUNTIME_DIR`, and its file name. The
-/// command line tool looks for the same path.
-const SOCKET_DIR: &str = "nowcast";
-const SOCKET_NAME: &str = "nowcast.sock";
 
 /// The first descriptor systemd passes (`SD_LISTEN_FDS_START`).
 const LISTEN_FDS_START: RawFd = 3;
@@ -75,10 +70,11 @@ impl Drop for BoundFile {
     }
 }
 
-/// Takes the socket systemd passed, or binds the default one.
+/// Takes the socket systemd passed, or binds the default one of `dirs`, where
+/// the command line tool looks too.
 ///
 /// Edits the environment: call it before any other thread starts.
-pub fn open() -> io::Result<Socket> {
+pub fn open(dirs: &dyn Dirs) -> io::Result<Socket> {
     if let Some(listener) = from_systemd()? {
         tracing::info!("listening on the socket passed by systemd");
         return Ok(Socket {
@@ -86,25 +82,13 @@ pub fn open() -> io::Result<Socket> {
             bound: None,
         });
     }
-    let path = default_path(std::env::var_os("XDG_RUNTIME_DIR"))?;
+    let path = dirs.socket_path()?;
     let listener = bind(&path)?;
     tracing::info!("listening on {}", path.display());
     Ok(Socket {
         listener,
         bound: Some(BoundFile::new(path)?),
     })
-}
-
-/// `$XDG_RUNTIME_DIR/nowcast/nowcast.sock`. The XDG specification says to
-/// ignore a relative runtime directory.
-fn default_path(runtime_dir: Option<OsString>) -> io::Result<PathBuf> {
-    match runtime_dir.map(PathBuf::from) {
-        Some(dir) if dir.is_absolute() => Ok(dir.join(SOCKET_DIR).join(SOCKET_NAME)),
-        _ => Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "XDG_RUNTIME_DIR is not set to an absolute path",
-        )),
-    }
 }
 
 /// The socket systemd passed, `None` when the daemon was not activated.
@@ -260,19 +244,6 @@ fn remove_stale(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_default_socket_is_where_the_cli_looks() {
-        let path = default_path(Some("/run/user/1000".into())).unwrap();
-        assert_eq!(path, PathBuf::from("/run/user/1000/nowcast/nowcast.sock"));
-    }
-
-    #[test]
-    fn no_usable_runtime_dir_is_an_error() {
-        for runtime_dir in [None, Some("".into()), Some("relative/dir".into())] {
-            assert!(default_path(runtime_dir).is_err());
-        }
-    }
 
     #[test]
     fn activation_counts_the_sockets_passed_to_this_process() {

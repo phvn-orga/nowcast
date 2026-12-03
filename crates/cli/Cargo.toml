@@ -22,6 +22,7 @@ nowcast-brick-forge = { path = "../../bricks/forge" }
 nowcast-brick-system = { path = "../../bricks/system" }
 nowcast-daemon = { path = "../daemon" }
 nowcast-discovery = { path = "../discovery" }
+nowcast-platform = { path = "../platform" }
 nowcast-supervisor = { path = "../supervisor" }
 nowcast-traits = { path = "../traits" }
 nowcast-types = { path = "../types" }

@@ -11,8 +11,8 @@
 //!   there and reads back its entry. The flow's release ends the session.
 //! - `sessions`, `sessions {id}`: the running sessions, or one.
 //!
-//! Each session measured is kept on disk under `$XDG_STATE_HOME` (see
-//! [`store`]), read back at start and dropped 30 days after its last measure.
+//! Each session measured is kept on disk under nowcast's state directory
+//! (see [`store`]), read back at start and dropped 30 days after its last measure.
 //!
 //! The token is read from `$HOME/.claude/.credentials.json` and never
 //! refreshed; the copy from `$HOME/.claude.json`. [`usage::API_VAR`] replaces
@@ -24,13 +24,13 @@ mod state;
 mod store;
 mod usage;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 
 use jiff::Timestamp;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use nowcast_codec::{read_service, write_brick};
+use nowcast_platform::Dirs;
 use nowcast_types::{BrickMessage, ServiceMessage};
 use tokio::io::{Stdout, stdin, stdout};
 use tokio::sync::mpsc::unbounded_channel;
@@ -120,9 +120,13 @@ struct Reader {
 }
 
 async fn serve() -> ExitCode {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        log("HOME is not set");
-        return ExitCode::FAILURE;
+    let dirs = nowcast_platform::dirs();
+    let home = match dirs.home() {
+        Ok(home) => home,
+        Err(e) => {
+            log(e);
+            return ExitCode::FAILURE;
+        }
     };
     let paths = Paths::under(&home);
     let api = std::env::var(usage::API_VAR).unwrap_or_else(|_| usage::API.to_owned());
@@ -156,10 +160,7 @@ async fn serve() -> ExitCode {
     let (fetched_tx, mut fetched) = unbounded_channel::<Fetched>();
     let (changed_tx, mut changed) = unbounded_channel::<()>();
     let mut state = State::default();
-    let kept = store::dir(
-        std::env::var_os("XDG_STATE_HOME"),
-        Some(home.clone().into()),
-    );
+    let kept = dirs.state_dir().ok().map(|state| store::dir(&state));
     if let Some(dir) = &kept {
         restore(&mut state, dir);
     }

@@ -9,6 +9,7 @@ bytes = "1.12.1"
 http-body-util = "0.1.5"
 hyper = { version = "1.12.0", features = ["client", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
+nowcast-platform = { path = "../platform" }
 nowcast-traits = { path = "../traits" }
 nowcast-types = { path = "../types" }
 rmpv = "1.3.1"

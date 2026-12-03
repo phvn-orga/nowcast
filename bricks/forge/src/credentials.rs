@@ -13,11 +13,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use nowcast_platform::Dirs;
 use serde::{Deserialize, Serialize};
 
-/// The configuration file, under `$XDG_CONFIG_HOME`: beside the bricks
-/// directory (`nowcast/bricks/`), not in it.
-const CONFIG: &str = "nowcast/forge/config.toml";
+/// The configuration file, under nowcast's configuration directory: beside
+/// the bricks directory (`bricks/`), not in it.
+const CONFIG: &str = "forge/config.toml";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Forge {
@@ -146,7 +147,7 @@ pub struct Credentials {
 impl Credentials {
     /// The user's configuration file and the system keyring.
     pub fn system() -> Self {
-        Self::new(config_path_from_env(), Arc::new(Keyring))
+        Self::new(config_path(), Arc::new(Keyring))
     }
 
     pub fn new(config: Option<PathBuf>, secrets: Arc<dyn Secrets>) -> Self {
@@ -191,18 +192,11 @@ impl Credentials {
     }
 }
 
-/// `$XDG_CONFIG_HOME/nowcast/forge/config.toml`, `~/.config` standing for
-/// `$XDG_CONFIG_HOME` when it is unset, empty or relative; `None` without a
-/// home either.
-pub fn config_path_from_env() -> Option<PathBuf> {
-    let xdg = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute());
-    let base = match xdg {
-        Some(dir) => dir,
-        None => PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?).join(".config"),
-    };
-    Some(base.join(CONFIG))
+/// The configuration file in nowcast's configuration directory; `None` when
+/// the system gives no such directory.
+pub fn config_path() -> Option<PathBuf> {
+    let dir = nowcast_platform::dirs().config_dir().ok()?;
+    Some(dir.join(CONFIG))
 }
 
 /// The system keyring, through the Secret Service.

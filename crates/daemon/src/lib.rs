@@ -39,10 +39,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use nowcast_discovery::{
-    DiscoveryConfig, FsDiscovery, NativeFiles, native_dir_from_env, refresh_natives,
-};
+use nowcast_discovery::{DiscoveryConfig, FsDiscovery, NativeFiles, refresh_natives};
 use nowcast_identity::PeerIdentity;
+use nowcast_platform::Dirs;
 use nowcast_router::FlowRouter;
 use nowcast_server::Server;
 use nowcast_sessions::SessionRegistry;
@@ -77,7 +76,7 @@ type Supervisor = BrickSupervisor<FsDiscovery, ProcessLauncher, FlowRouter>;
 /// Runs the service until it is stopped or idle, and returns its exit status.
 ///
 /// `natives` are the native bricks the binary embeds: those written once
-/// under `$XDG_DATA_HOME/nowcast/bricks/` are rewritten to match them before
+/// in the native bricks directory are rewritten to match them before
 /// the bricks directory is read.
 ///
 /// Reads the environment and edits it while taking the socket: call it from
@@ -93,7 +92,8 @@ pub fn run(natives: &[NativeFiles]) -> ExitCode {
     };
     // Before the runtime starts any thread: taking the socket edits the
     // environment.
-    let socket = match socket::open() {
+    let dirs = nowcast_platform::dirs();
+    let socket = match socket::open(dirs) {
         Ok(socket) => socket,
         Err(e) => {
             tracing::error!("cannot open the socket: {e}");
@@ -113,7 +113,7 @@ pub fn run(natives: &[NativeFiles]) -> ExitCode {
         .enable_all()
         .build();
     let result = match runtime {
-        Ok(runtime) => runtime.block_on(serve(socket, idle, natives)),
+        Ok(runtime) => runtime.block_on(serve(socket, idle, natives, dirs)),
         Err(e) => Err(format!("cannot start the runtime: {e}").into()),
     };
     match result {
@@ -178,6 +178,7 @@ async fn serve(
     socket: Socket,
     idle: Option<Duration>,
     natives: &[NativeFiles],
+    dirs: &dyn Dirs,
 ) -> Result<(), Box<dyn Error>> {
     // Dropped last, when `serve` returns, whether it succeeds or fails.
     let Socket {
@@ -190,11 +191,11 @@ async fn serve(
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
 
-    match native_dir_from_env() {
+    match dirs.native_dir() {
         Ok(dir) => refresh_natives(&dir, natives),
         Err(e) => tracing::warn!("native bricks left as is: {e}"),
     }
-    let config = DiscoveryConfig::from_env()?;
+    let config = DiscoveryConfig::from_dirs(dirs)?;
     let discovery = Arc::new(
         FsDiscovery::start(config).map_err(|e| format!("cannot start the discovery: {e}"))?,
     );

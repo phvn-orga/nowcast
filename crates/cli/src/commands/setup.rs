@@ -14,7 +14,6 @@ use std::process::Command;
 
 use cliclack::log;
 use nowcast_daemon::{SERVICE_UNIT, SOCKET_UNIT};
-use nowcast_discovery::config_home_from_env;
 
 use crate::client::Client;
 use crate::commands::bricks;
@@ -228,7 +227,8 @@ fn expected_units() -> Result<(PathBuf, String, UnitFiles), CliError> {
 
 /// `$XDG_CONFIG_HOME/systemd/user/`, where systemd reads the user's units.
 fn units_dir() -> Result<PathBuf, CliError> {
-    config_home_from_env()
+    nowcast_platform::dirs()
+        .config_home()
         .map(|config| config.join("systemd/user"))
         .map_err(|e| CliError::Usage(e.to_string()))
 }

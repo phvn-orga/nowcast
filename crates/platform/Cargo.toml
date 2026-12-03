@@ -3,3 +3,6 @@ name = "nowcast-platform"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
