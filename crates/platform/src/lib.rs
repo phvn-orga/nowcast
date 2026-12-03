@@ -24,6 +24,7 @@ use std::io;
 use std::sync::OnceLock;
 
 mod dirs;
+mod programs;
 mod transport;
 
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
@@ -31,9 +32,11 @@ mod transport;
 mod sys;
 
 pub use dirs::Dirs;
-/// The running system's implementations: [`SystemDirs`], [`SystemListener`],
-/// [`SystemConnection`], [`ServiceSocket`] and [`BoundFile`] on every system,
-/// and on Linux the `xdg` module, the rules its directories follow.
+pub use programs::{Lookup, Programs};
+/// The running system's implementations: [`SystemDirs`], [`SystemPrograms`],
+/// [`SystemListener`], [`SystemConnection`], [`ServiceSocket`] and
+/// [`BoundFile`] on every system, and on Linux the `xdg` module, the rules
+/// its directories follow.
 pub use sys::*;
 pub use transport::{Connection, Listener};
 

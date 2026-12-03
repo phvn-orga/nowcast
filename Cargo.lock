@@ -2018,6 +2018,7 @@ version = "0.1.0-alpha.12"
 dependencies = [
  "nowcast-codec",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-test-brick",
  "nowcast-traits",
  "nowcast-types",

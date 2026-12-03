@@ -5,12 +5,11 @@
 //! looked up in.
 
 use std::io::{self, IsTerminal};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nowcast_discovery::{load_manifest, write_native};
-use nowcast_platform::Dirs;
+use nowcast_platform::{Dirs, Lookup, Programs, SystemPrograms};
 use nowcast_supervisor::SELF;
 use nowcast_traits::BrickDeclaration;
 use nowcast_types::BrickName;
@@ -139,8 +138,8 @@ fn configure_with(command: &[String], dir: &Path) -> Result<(), String> {
 
 /// Refuses a declaration whose program is a bare name missing from the `PATH`
 /// it will be looked up in: the one the declaration sets, otherwise the
-/// service's. When the service cannot tell its `PATH`, a note says the
-/// program went unchecked.
+/// service's. When the service cannot tell its `PATH`, or the system cannot
+/// look a program up, a note says the program went unchecked.
 fn check_program(
     brick: &str,
     loaded: &BrickDeclaration,
@@ -173,13 +172,19 @@ fn check_program(
              \"The bricks' PATH\"), or pass --force to enable it anyway"
         )))
     };
-    match find_program(program, &path, &loaded.dir) {
-        Lookup::Found => Ok(()),
-        Lookup::Missing => refuse(format!("program {program:?} not found in {whose} ({path})")),
-        Lookup::NotExecutable(file) => refuse(format!(
+    match SystemPrograms.find(program, &path, &loaded.dir) {
+        Ok(Lookup::Found) => Ok(()),
+        Ok(Lookup::NotFound) => {
+            refuse(format!("program {program:?} not found in {whose} ({path})"))
+        }
+        Ok(Lookup::NotExecutable(file)) => refuse(format!(
             "program {program:?} found in {whose} at {}, which is not executable",
             file.display()
         )),
+        Err(e) => {
+            eprintln!("nowcast: {program:?} not looked for in {whose}: {e}");
+            Ok(())
+        }
     }
 }
 
@@ -189,34 +194,6 @@ fn service_path(client: &Client) -> Result<Option<String>, CliError> {
         .build()
         .map_err(CliError::Io)?
         .block_on(client.service_path())
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Lookup {
-    Found,
-    Missing,
-    /// No candidate is executable; the first one found.
-    NotExecutable(PathBuf),
-}
-
-/// Looks `program` up in `path` as the launch will: in order, a relative
-/// entry (the empty one included) standing for a directory under `dir`, the
-/// brick's working directory.
-fn find_program(program: &str, path: &str, dir: &Path) -> Lookup {
-    let mut first = None;
-    for entry in std::env::split_paths(path) {
-        let candidate = dir.join(entry).join(program);
-        match std::fs::metadata(&candidate) {
-            Ok(meta) if meta.is_file() && meta.permissions().mode() & 0o111 != 0 => {
-                return Lookup::Found;
-            }
-            Ok(meta) if meta.is_file() => {
-                first.get_or_insert(candidate);
-            }
-            _ => {}
-        }
-    }
-    first.map_or(Lookup::Missing, Lookup::NotExecutable)
 }
 
 /// Disables the brick named `brick`. A brick not enabled is no error.
@@ -243,55 +220,4 @@ fn bricks_dir() -> Result<std::path::PathBuf, CliError> {
     nowcast_platform::dirs()
         .bricks_dir()
         .map_err(|e| CliError::Usage(e.to_string()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn file(path: &Path, mode: u32) {
-        std::fs::write(path, "").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-    }
-
-    #[test]
-    fn a_program_is_looked_up_in_order_and_must_be_executable() {
-        let root = tempfile::tempdir().unwrap();
-        let (a, b) = (root.path().join("a"), root.path().join("b"));
-        std::fs::create_dir_all(&a).unwrap();
-        std::fs::create_dir_all(&b).unwrap();
-        file(&a.join("tool"), 0o644);
-        let path = std::env::join_paths([&a, &b]).unwrap();
-        let path = path.to_str().unwrap();
-        let dir = root.path();
-        assert_eq!(
-            find_program("tool", path, dir),
-            Lookup::NotExecutable(a.join("tool"))
-        );
-        file(&b.join("tool"), 0o755);
-        assert_eq!(find_program("tool", path, dir), Lookup::Found);
-        assert_eq!(find_program("other", path, dir), Lookup::Missing);
-    }
-
-    #[test]
-    fn an_empty_entry_stands_for_the_working_directory() {
-        let root = tempfile::tempdir().unwrap();
-        file(&root.path().join("tool"), 0o755);
-        assert_eq!(
-            find_program("tool", "/nonexistent:", root.path()),
-            Lookup::Found
-        );
-        assert_eq!(
-            find_program("tool", "/nonexistent", root.path()),
-            Lookup::Missing
-        );
-    }
-
-    #[test]
-    fn a_relative_entry_is_under_the_working_directory() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join("bin")).unwrap();
-        file(&root.path().join("bin/tool"), 0o755);
-        assert_eq!(find_program("tool", "bin", root.path()), Lookup::Found);
-    }
 }

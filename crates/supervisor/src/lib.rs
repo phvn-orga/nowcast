@@ -77,6 +77,12 @@ mod config;
 mod launcher;
 mod state;
 mod supervisor;
+mod system;
+
+// The system's launching, chosen here once (see `nowcast_platform`).
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod sys;
 
 pub use config::Config;
 pub use launcher::{ProcessLauncher, SELF};
