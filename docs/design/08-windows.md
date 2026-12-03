@@ -141,7 +141,7 @@ commandes PowerShell équivalentes (`Get-NetAdapter`, `Test-Connection`,
 | Disques | compteurs de performance `PhysicalDisk` |
 | Systèmes de fichiers | `sysinfo` (point de montage, système de fichiers, espace total et libre) |
 | Interfaces | état et débit de liaison par l'API IP Helper (`GetIfTable2`), octets par `sysinfo` |
-| Wi-Fi | API WLAN (`WlanQueryInterface`, `WlanGetNetworkBssList`), soumise à l'autorisation de localisation (voir « À trancher ») |
+| Wi-Fi | inconnue : `wifi` est absent sous Windows tant que sa source n'a pas été vérifiée sur une machine en Wi-Fi (voir « À trancher ») |
 | Sondes | `IcmpSendEcho2`, sans privilège ; passerelle par `GetIpForwardTable2` |
 | Températures | aucune source générale : `sysinfo` ne trouve aucun capteur et la classe WMI des zones thermiques répond « non pris en charge » ; seule celle du GPU NVIDIA reste, par `nvidia-smi` |
 | Pression | aucune : Windows n'a pas d'équivalent de PSI, `pressure` est absent |
@@ -228,12 +228,13 @@ Vague W2
 
 ## À trancher
 
-- **Le Wi-Fi sans autorisation de localisation.** Depuis la version d'automne 2024 de
-  Windows 11, les appels WLAN qui touchent au BSSID, dont `WlanQueryInterface` sur la
-  connexion en cours et `WlanGetNetworkBssList`, répondent `ERROR_ACCESS_DENIED` tant
-  que l'utilisateur n'a pas autorisé la localisation aux applications de bureau
+- **La source du Wi-Fi.** Aucune machine en Wi-Fi n'a servi au relevé : en attendant,
+  `wifi` est absent sous Windows. La piste est l'API WLAN (`WlanQueryInterface`,
+  `WlanGetNetworkBssList`), avec une contrainte connue : depuis la version d'automne
+  2024 de Windows 11, ses appels qui touchent au BSSID, dont ceux-là, répondent
+  `ERROR_ACCESS_DENIED` tant que l'utilisateur n'a pas autorisé la localisation aux
+  applications de bureau
   ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/nativewifi/wi-fi-access-location-changes)).
-  Sans elle, `wifi` serait absent. Reste à vérifier sur une machine en Wi-Fi ce que
-  l'on obtient avec et sans l'autorisation, et si le signal en dBm, que publie la
-  brique, s'y lit.
+  À vérifier sur une machine en Wi-Fi : ce que l'on obtient avec et sans
+  l'autorisation, et si le signal en dBm, que publie la brique, s'y lit.
 - **Les compteurs GPU sur une carte AMD**, relevés seulement sur une carte NVIDIA.
