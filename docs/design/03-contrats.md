@@ -460,11 +460,15 @@ service → {"v":1,"t":"ack","req":7}
 Chaque `subscribe` porte `anchor`, le pid du processus d'ancrage de l'abonné
 (section 5) : le processus de l'agent pour un client rattaché à un type, le
 processus connecté lui-même sinon. Il porte aussi `anchor_start`, l'instant de
-démarrage de ce processus depuis le démarrage de la machine, en tops d'horloge
-(`/proc/<pid>/stat`, champ 22) : un pid se réattribue, un pid avec son instant de
-démarrage désigne un seul processus pour toute la vie du système. Le service tient
-les deux du noyau à la connexion, et lit l'instant de démarrage pendant qu'il tient
-le processus par un pidfd ; aucun client ne les déclare. Le champ ne dit rien du type de client : une brique qui
+démarrage de ce processus, dans l'unité du système : sous Linux, depuis le
+démarrage de la machine, en tops d'horloge (`/proc/<pid>/stat`, champ 22) ; sous
+Windows, son heure de création, en centaines de nanosecondes depuis 1601
+(`GetProcessTimes`). Un pid se réattribue, un pid avec son instant de démarrage
+désigne un seul processus pour toute la vie du système. Une brique ne l'interprète
+pas : elle le compare à l'instant qu'elle lit elle-même, par la même source, sur le
+même système. Le service tient les deux du noyau à la connexion, et lit l'instant de
+démarrage pendant qu'il tient le processus, par un pidfd sous Linux et un handle
+sous Windows ; aucun client ne les déclare. Le champ ne dit rien du type de client : une brique qui
 mesure des processus s'en sert sans rien savoir de l'agent, les autres l'ignorent.
 
 Ce qu'une brique peut en attendre :
@@ -517,9 +521,12 @@ qu'elle ne connaît pas.
    de la même façon.
 2. **Arrêt** quand plus aucun flux n'a d'abonné, après un délai de grâce
    de 30 s qui évite de relancer une brique à chaque abonnement
-   éphémère. Le service envoie `shutdown`, puis `SIGTERM` 5 s plus tard si la brique
-   tourne encore, puis `SIGKILL` 5 s après. Les signaux visent le groupe de processus
-   de la brique, ses enfants compris.
+   éphémère. Le service envoie `shutdown` et ferme l'entrée standard de la brique,
+   puis `SIGTERM` 5 s plus tard si la brique tourne encore, puis `SIGKILL` 5 s après.
+   Les signaux visent le groupe de processus de la brique, ses enfants compris. Une
+   brique qui voit la fin de son entrée standard s'arrête comme sur `shutdown`, sur
+   tous les systèmes. Sous Windows, qui n'a pas ces signaux, la fin du job object de
+   la brique remplace `SIGTERM` et `SIGKILL`, aux mêmes délais (`08-windows.md`).
 3. **Plantage** : chaque flux de la brique reçoit `flow-error`. Tant qu'il reste des
    abonnés, le service relance la brique après une attente de 1 s, doublée à chaque
    plantage d'affilée jusqu'à 30 s, puis renvoie un `subscribe` pour chaque flux
@@ -541,7 +548,8 @@ L'arrêt à vide a lieu après 60 s sans connexion ouverte ni abonnement, de n'i
 quel processus d'ancrage. Une session déclarée sans connexion ni abonnement ne compte
 pas. Le délai dépasse celui de l'arrêt d'une brique (30 + 5 + 5 s) : les briques se
 sont normalement arrêtées d'elles-mêmes avant. Il n'est actif par défaut que sous
-activation par socket ; `NOWCAST_IDLE_TIMEOUT` (en secondes, décimales permises) le
+activation par socket, et sous Windows, où les clients relancent le service à la
+demande (`08-windows.md`) ; `NOWCAST_IDLE_TIMEOUT` (en secondes, décimales permises) le
 remplace et l'active pour un service lancé à la main. Une valeur invalide empêche le
 service de démarrer.
 
