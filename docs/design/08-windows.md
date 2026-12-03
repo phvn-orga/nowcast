@@ -137,7 +137,7 @@ commandes PowerShell équivalentes (`Get-NetAdapter`, `Test-Connection`,
 | CPU, mémoire, swap | `sysinfo`, comme sous Linux |
 | Charge | aucune : `sysinfo` répond `Unsupported`, `load` est absent |
 | GPU NVIDIA | `nvidia-smi`, installé avec le pilote, même requête que sous Linux |
-| GPU AMD et autres | compteurs de performance `GPU Engine` (utilisation) et `GPU Adapter Memory` (mémoire), communs à toutes les marques |
+| GPU AMD et autres | inconnue : ces GPU sont absents sous Windows tant que leur source n'a pas été vérifiée sur une machine équipée (voir « À trancher ») |
 | Disques | compteurs de performance `PhysicalDisk` |
 | Systèmes de fichiers | `sysinfo` (point de montage, système de fichiers, espace total et libre) |
 | Interfaces | état et débit de liaison par l'API IP Helper (`GetIfTable2`), octets par `sysinfo` |
@@ -237,4 +237,8 @@ Vague W2
   ([Microsoft](https://learn.microsoft.com/en-us/windows/win32/nativewifi/wi-fi-access-location-changes)).
   À vérifier sur une machine en Wi-Fi : ce que l'on obtient avec et sans
   l'autorisation, et si le signal en dBm, que publie la brique, s'y lit.
-- **Les compteurs GPU sur une carte AMD**, relevés seulement sur une carte NVIDIA.
+- **La source des GPU AMD et des autres marques.** Aucune carte AMD n'a servi au
+  relevé : en attendant, ces GPU sont absents sous Windows. La piste est celle des
+  compteurs de performance `GPU Engine` (utilisation) et `GPU Adapter Memory`
+  (mémoire), communs à toutes les marques, lus sur une carte NVIDIA seulement. À
+  vérifier sur une machine équipée d'une autre carte.
