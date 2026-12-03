@@ -1951,6 +1951,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nowcast-platform"
+version = "0.1.0-alpha.12"
+
+[[package]]
 name = "nowcast-router"
 version = "0.1.0-alpha.12"
 dependencies = [
