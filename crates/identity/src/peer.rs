@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, OwnedFd};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use nowcast_traits::{Anchor, AnchorId, ClientKind, Identity};
+use nowcast_traits::{Anchor, AnchorId, ClientKind, Identity, PeerSocket};
 use nowcast_types::AnchorProcess;
 use tokio::io::Interest;
 use tokio::io::unix::AsyncFd;
@@ -92,7 +92,7 @@ impl PeerIdentity {
 }
 
 impl Identity for PeerIdentity {
-    fn identify(&self, socket: BorrowedFd<'_>) -> io::Result<Anchor> {
+    fn identify(&self, socket: PeerSocket<'_>) -> io::Result<Anchor> {
         let connected = Process::peer_of(socket)?;
         let (anchor, kind) = self
             .matcher()

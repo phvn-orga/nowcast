@@ -919,7 +919,7 @@ fn several_requests_share_one_connection() {
 struct Blind;
 
 impl Identity for Blind {
-    fn identify(&self, _socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<Anchor> {
+    fn identify(&self, _socket: nowcast_traits::PeerSocket<'_>) -> std::io::Result<Anchor> {
         Err(std::io::Error::other("no peer pidfd"))
     }
 

@@ -17,9 +17,14 @@ mod brick;
 mod discovery;
 pub mod fake;
 mod identity;
+mod peer;
 mod router;
 mod sessions;
 mod supervisor;
+// The system's types, chosen here once (see `nowcast_platform`).
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod sys;
 
 pub use anchor::{Anchor, AnchorId};
 pub use brick::{BrickConnection, BrickLauncher, BrickProcess};
@@ -27,6 +32,7 @@ pub use discovery::{
     BrickDeclaration, ClientKind, Discovery, DiscoveryChange, SubscriptionKind, TypeDeclaration,
 };
 pub use identity::Identity;
+pub use peer::PeerSocket;
 pub use router::{FLOW_HISTORY, FlowSummary, History, Router, UnknownFlow, UnknownSubscription};
 pub use sessions::Sessions;
 pub use supervisor::{
