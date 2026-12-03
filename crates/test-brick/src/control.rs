@@ -3,10 +3,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use nowcast_platform::{Listener, SystemConnection, SystemListener};
 use nowcast_types::{FlowId, PublishErrorCode, ServiceMessage};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, ReadHalf, WriteHalf};
 
 use crate::wire::{Command, Reply};
 
@@ -14,7 +13,7 @@ use crate::wire::{Command, Reply};
 /// started with [`crate::CONTROL_VAR`] set to its path connects to it once, at
 /// start.
 pub struct Control {
-    listener: UnixListener,
+    listener: SystemListener,
     path: PathBuf,
 }
 
@@ -23,7 +22,7 @@ impl Control {
     pub fn bind(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref().to_owned();
         Ok(Self {
-            listener: UnixListener::bind(&path)?,
+            listener: SystemListener::bind(&path)?,
             path,
         })
     }
@@ -35,7 +34,7 @@ impl Control {
 
     /// Waits for the next brick process to start. Cancel safe.
     pub async fn accept(&self) -> io::Result<ControlledBrick> {
-        let (stream, _) = self.listener.accept().await?;
+        let stream = self.listener.accept().await?;
         Ok(ControlledBrick::new(stream))
     }
 }
@@ -46,13 +45,13 @@ impl Control {
 /// cancel safe: a call dropped before its reply leaves the reply unread, and
 /// the next call would take it for its own.
 pub struct ControlledBrick {
-    lines: Lines<BufReader<OwnedReadHalf>>,
-    writer: OwnedWriteHalf,
+    lines: Lines<BufReader<ReadHalf<SystemConnection>>>,
+    writer: WriteHalf<SystemConnection>,
 }
 
 impl ControlledBrick {
-    fn new(stream: UnixStream) -> Self {
-        let (reader, writer) = stream.into_split();
+    fn new(stream: SystemConnection) -> Self {
+        let (reader, writer) = tokio::io::split(stream);
         Self {
             lines: BufReader::new(reader).lines(),
             writer,

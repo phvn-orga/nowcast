@@ -12,9 +12,9 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
+use nowcast_platform::{Connection, SystemConnection};
 use nowcast_types::QualifiedFlowId;
 use serde_json::{Value, json};
-use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 
 use crate::probe;
@@ -138,7 +138,7 @@ impl Client {
         body: Option<Bytes>,
         headers: &[(&str, &str)],
     ) -> hyper::Response<Incoming> {
-        let stream = UnixStream::connect(&self.socket)
+        let stream = SystemConnection::connect(&self.socket)
             .await
             .expect("the service listens");
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))

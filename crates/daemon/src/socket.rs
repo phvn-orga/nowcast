@@ -1,17 +1,12 @@
 //! The listening socket: the one systemd passes on socket activation, or one
 //! the daemon binds itself at the system's default path.
 
-use std::fs::{self, DirBuilder, Permissions};
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::os::unix::net::UnixListener;
 
-use nowcast_platform::Dirs;
-use rustix::fs::Mode;
+use nowcast_platform::{Dirs, ServiceSocket};
 use rustix::io::{FdFlags, fcntl_setfd};
-use rustix::process::{geteuid, umask};
 
 /// The first descriptor systemd passes (`SD_LISTEN_FDS_START`).
 const LISTEN_FDS_START: RawFd = 3;
@@ -25,70 +20,19 @@ const ACTIVATION_VARS: [&str; 4] = [
     "LISTEN_PIDFDID",
 ];
 
-/// The socket the daemon listens on.
-pub struct Socket {
-    pub listener: UnixListener,
-    /// The socket file to remove on exit: set only when the daemon bound it
-    /// itself, since a socket passed by systemd belongs to systemd.
-    pub bound: Option<BoundFile>,
-}
-
-/// The socket file the daemon bound, identified by its device and inode,
-/// and removed when this is dropped: on every exit after the bind.
-pub struct BoundFile {
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-}
-
-impl BoundFile {
-    fn new(path: PathBuf) -> io::Result<Self> {
-        let metadata = fs::symlink_metadata(&path)?;
-        Ok(Self {
-            path,
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        })
-    }
-}
-
-impl Drop for BoundFile {
-    /// Removes the file if it is still the one the daemon bound. Another
-    /// process may have replaced it since, `nowcast.socket` for one: its
-    /// socket is then left alone.
-    fn drop(&mut self) {
-        match fs::symlink_metadata(&self.path) {
-            Ok(m) if (m.dev(), m.ino()) == (self.dev, self.ino) => {
-                if let Err(e) = fs::remove_file(&self.path) {
-                    tracing::warn!("cannot remove {}: {e}", self.path.display());
-                }
-            }
-            Ok(_) => tracing::info!("{} was replaced, leaving it", self.path.display()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => tracing::warn!("cannot read {}: {e}", self.path.display()),
-        }
-    }
-}
-
 /// Takes the socket systemd passed, or binds the default one of `dirs`, where
 /// the command line tool looks too.
 ///
 /// Edits the environment: call it before any other thread starts.
-pub fn open(dirs: &dyn Dirs) -> io::Result<Socket> {
+pub fn open(dirs: &dyn Dirs) -> io::Result<ServiceSocket> {
     if let Some(listener) = from_systemd()? {
         tracing::info!("listening on the socket passed by systemd");
-        return Ok(Socket {
-            listener,
-            bound: None,
-        });
+        return Ok(ServiceSocket::activated(listener));
     }
     let path = dirs.socket_path()?;
-    let listener = bind(&path)?;
+    let socket = ServiceSocket::bind(&path)?;
     tracing::info!("listening on {}", path.display());
-    Ok(Socket {
-        listener,
-        bound: Some(BoundFile::new(path)?),
-    })
+    Ok(socket)
 }
 
 /// The socket systemd passed, `None` when the daemon was not activated.
@@ -147,97 +91,6 @@ fn activated_fds(
     match listen_fds {
         None => Ok(0),
         Some(fds) => fds.parse().map_err(|_| invalid("LISTEN_FDS", fds)),
-    }
-}
-
-/// Binds `path` in a directory only the user can enter, as a socket only the
-/// user can open.
-///
-/// Sets the process's umask for the time of the bind: call it before any
-/// other thread starts.
-fn bind(path: &Path) -> io::Result<UnixListener> {
-    let dir = path.parent().expect("the socket path has a directory");
-    let runtime_dir = dir.parent().expect("the socket directory has a parent");
-    check_runtime_dir(runtime_dir)?;
-    match DirBuilder::new().mode(0o700).create(dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
-    check_socket_dir(dir)?;
-    // A directory that already existed keeps its mode unless set again.
-    fs::set_permissions(dir, Permissions::from_mode(0o700))?;
-    remove_stale(path)?;
-    // Created under this mask, the socket is never open to others, not even
-    // before the chmod. The mask is restored at once, and no other thread
-    // exists yet to create a file under it meanwhile.
-    let previous = umask(Mode::from_raw_mode(0o077));
-    let bound = UnixListener::bind(path);
-    umask(previous);
-    let listener = bound?;
-    fs::set_permissions(path, Permissions::from_mode(0o600))?;
-    Ok(listener)
-}
-
-/// Refuses a runtime directory another user owns or may write in: whoever
-/// can write there can swap the socket directory.
-fn check_runtime_dir(dir: &Path) -> io::Result<()> {
-    let metadata = fs::metadata(dir)?;
-    if !metadata.is_dir() {
-        return Err(unsafe_path(dir, "is not a directory"));
-    }
-    if metadata.uid() != geteuid().as_raw() {
-        return Err(unsafe_path(dir, "is owned by another user"));
-    }
-    if metadata.mode() & 0o022 != 0 {
-        return Err(unsafe_path(dir, "is writable by other users"));
-    }
-    Ok(())
-}
-
-/// Refuses a socket directory that is a link, or not a directory of the user.
-fn check_socket_dir(dir: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(dir)?;
-    if !metadata.file_type().is_dir() {
-        return Err(unsafe_path(dir, "is not a directory"));
-    }
-    if metadata.uid() != geteuid().as_raw() {
-        return Err(unsafe_path(dir, "is owned by another user"));
-    }
-    Ok(())
-}
-
-fn unsafe_path(path: &Path, why: &str) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        format!("{} {why}", path.display()),
-    )
-}
-
-/// Removes a socket file left by a daemon that did not exit cleanly. Refuses
-/// to take over a socket that something still listens on, and to remove
-/// anything that is not a socket.
-fn remove_stale(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-        Ok(metadata) if !metadata.file_type().is_socket() => {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("{} exists and is not a socket", path.display()),
-            ));
-        }
-        Ok(_) => {}
-    }
-    match UnixStream::connect(path) {
-        Ok(_) => Err(io::Error::new(
-            io::ErrorKind::AddrInUse,
-            format!("another process listens on {}", path.display()),
-        )),
-        Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
-            tracing::info!("removing the stale socket {}", path.display());
-            fs::remove_file(path)
-        }
-        Err(e) => Err(e),
     }
 }
 

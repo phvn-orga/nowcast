@@ -41,18 +41,15 @@ use std::time::{Duration, SystemTime};
 
 use nowcast_discovery::{DiscoveryConfig, FsDiscovery, NativeFiles, refresh_natives};
 use nowcast_identity::PeerIdentity;
-use nowcast_platform::Dirs;
+use nowcast_platform::{Dirs, ServiceSocket};
 use nowcast_router::FlowRouter;
 use nowcast_server::Server;
 use nowcast_sessions::SessionRegistry;
 use nowcast_supervisor::{BrickSupervisor, Config, ProcessLauncher};
 use nowcast_traits::Discovery;
-use tokio::net::UnixListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
-
-use crate::socket::Socket;
 
 /// Worker threads of the runtime: enough that one blocked task does not
 /// stall the others, few enough for a mostly idle service.
@@ -103,7 +100,7 @@ pub fn run(natives: &[NativeFiles]) -> ExitCode {
     // Exiting is safe only when systemd holds the socket and starts the
     // daemon again: a daemon started by hand runs until stopped, unless
     // told otherwise.
-    let idle = idle.or(socket.bound.is_none().then_some(IDLE_TIMEOUT));
+    let idle = idle.or((!socket.is_bound()).then_some(IDLE_TIMEOUT));
     match idle {
         Some(idle) => tracing::info!("exits after {idle:?} with no connection and no subscription"),
         None => tracing::info!("runs until stopped"),
@@ -175,18 +172,13 @@ fn stderr_is_journal() -> bool {
 }
 
 async fn serve(
-    socket: Socket,
+    socket: ServiceSocket,
     idle: Option<Duration>,
     natives: &[NativeFiles],
     dirs: &dyn Dirs,
 ) -> Result<(), Box<dyn Error>> {
     // Dropped last, when `serve` returns, whether it succeeds or fails.
-    let Socket {
-        listener,
-        bound: _bound,
-    } = socket;
-    listener.set_nonblocking(true)?;
-    let listener = UnixListener::from_std(listener)?;
+    let (listener, _bound) = socket.listen()?;
     // Registered before serving, so that a signal is never missed.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;

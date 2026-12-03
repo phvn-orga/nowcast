@@ -1960,7 +1960,11 @@ dependencies = [
 name = "nowcast-platform"
 version = "0.1.0-alpha.12"
 dependencies = [
+ "nowcast-traits",
+ "rustix",
  "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1984,6 +1988,7 @@ dependencies = [
  "jiff",
  "jsonschema",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "serde",
@@ -2030,6 +2035,7 @@ version = "0.1.0-alpha.12"
 dependencies = [
  "nowcast-codec",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "semver",

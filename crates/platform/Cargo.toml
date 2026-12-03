@@ -4,5 +4,15 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[dependencies]
+nowcast-traits = { path = "../traits" }
+tokio = "1.54.1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process"] }
+tokio = { version = "1.54.1", features = ["net"] }
+tracing = "0.1.44"
+
 [dev-dependencies]
 tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["rt", "macros"] }
