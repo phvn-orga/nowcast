@@ -1948,6 +1948,7 @@ dependencies = [
  "globset",
  "libc",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "rustix",

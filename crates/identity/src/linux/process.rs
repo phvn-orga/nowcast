@@ -10,10 +10,21 @@ use std::fs;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use nowcast_traits::PeerSocket;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use tokio::io::Interest;
+use tokio::io::unix::AsyncFd;
+
+use crate::system::SystemProcess;
+
+/// How often [`SystemProcess::wait_for_exit`] checks the process when the
+/// pidfd cannot be watched by the runtime, which should not happen on a
+/// supported kernel.
+const FALLBACK_POLL: Duration = Duration::from_secs(1);
 
 /// A process held by a pidfd, with what `/proc` said about it.
 #[derive(Debug)]
@@ -30,13 +41,6 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    /// The process connected on `socket`.
-    pub(crate) fn peer_of(socket: BorrowedFd<'_>) -> io::Result<Self> {
-        let pidfd = peer_pidfd(socket)?;
-        let pid = pidfd_pid(pidfd.as_fd())?.ok_or_else(exited)?;
-        Self::inspect(pidfd, pid)
-    }
-
     /// Reads `/proc/<pid>` for the process `pidfd` holds, whose pid was `pid`.
     fn inspect(pidfd: OwnedFd, pid: i32) -> io::Result<Self> {
         let stat = fs::read(format!("/proc/{pid}/stat"))?;
@@ -59,11 +63,22 @@ impl Process {
             exe,
         })
     }
+}
+
+impl SystemProcess for Process {
+    type Handle = OwnedFd;
+
+    /// The process connected on `socket`.
+    fn peer_of(socket: PeerSocket<'_>) -> io::Result<Self> {
+        let pidfd = peer_pidfd(socket)?;
+        let pid = pidfd_pid(pidfd.as_fd())?.ok_or_else(exited)?;
+        Self::inspect(pidfd, pid)
+    }
 
     /// The parent, or `None` at the top of the visible tree, or when the
     /// parent can no longer be read: it exited, or this process exited or was
     /// reparented meanwhile.
-    pub(crate) fn parent(&self) -> Option<Self> {
+    fn parent(&self) -> Option<Self> {
         let pidfd = pidfd_open(Pid::from_raw(self.ppid)?, PidfdFlags::empty()).ok()?;
         // The pidfd names the process that had the pid `ppid` when it was
         // opened. It is the parent if this process is still alive and still
@@ -76,28 +91,46 @@ impl Process {
         }
         Self::inspect(pidfd, self.ppid).ok()
     }
-}
 
-/// The connected process followed by its ancestors, read one step ahead.
-pub(crate) struct Ancestors {
-    next: Option<Process>,
-}
-
-impl Ancestors {
-    pub(crate) fn of(process: Process) -> Self {
-        Self {
-            next: Some(process),
-        }
+    fn exe(&self) -> Option<&Path> {
+        self.exe.as_deref()
     }
-}
 
-impl Iterator for Ancestors {
-    type Item = Process;
+    fn pid(&self) -> u32 {
+        // A live process's pid, as the kernel gives it in the service's pid
+        // namespace, is positive.
+        self.pid as u32
+    }
 
-    fn next(&mut self) -> Option<Process> {
-        let process = self.next.take()?;
-        self.next = process.parent();
-        Some(process)
+    fn start(&self) -> u64 {
+        self.start
+    }
+
+    fn hold(self) -> OwnedFd {
+        self.pidfd
+    }
+
+    fn has_exited(pidfd: &OwnedFd) -> bool {
+        has_exited(pidfd.as_fd())
+    }
+
+    /// Resolves once the process held by `pidfd` has exited.
+    async fn wait_for_exit(pidfd: &OwnedFd) {
+        // Each waiter registers its own duplicate: the runtime refuses the same
+        // descriptor twice, and two waiters on one anchor are normal.
+        let watched = pidfd.try_clone().and_then(|fd| {
+            // SAFETY: the descriptor is owned by the `AsyncFd` and closed only
+            // when it drops, so it stays open on the same pidfd meanwhile.
+            unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }.map_err(Into::into)
+        });
+        if let Ok(watched) = watched
+            && watched.readable().await.is_ok()
+        {
+            return;
+        }
+        while !has_exited(pidfd.as_fd()) {
+            tokio::time::sleep(FALLBACK_POLL).await;
+        }
     }
 }
 
@@ -146,7 +179,7 @@ fn peer_pidfd(socket: BorrowedFd<'_>) -> io::Result<OwnedFd> {
 /// Names the failures of `SO_PEERPIDFD` that the caller handles apart: an old
 /// kernel, and a connected process already reaped. Depending on the kernel
 /// version, a reaped process is refused with `EINVAL` or `ESRCH`, or gets a
-/// pidfd whose pid is gone, which [`Process::peer_of`] reports the same way.
+/// pidfd whose pid is gone, which [`SystemProcess::peer_of`] reports the same way.
 fn peer_pidfd_error(error: io::Error) -> io::Error {
     match error.raw_os_error() {
         Some(libc::ENOPROTOOPT) => io::Error::new(
@@ -204,6 +237,7 @@ mod tests {
     use std::os::unix::net::UnixStream;
 
     use super::*;
+    use crate::system::Ancestors;
 
     #[test]
     fn stat_fields_are_counted_from_the_last_parenthesis() {
