@@ -56,6 +56,8 @@ Vague 3
 La vague 0 est le seul goulot. Elle ne contient que des types, des suites de
 conformance et des traits, aucune logique.
 
+Le portage vers Windows a ses propres vagues, décrites dans `08-windows.md`.
+
 La découverte charge les déclarations de types de client, embarquées puis
 utilisateur ; l'identité du pair les reçoit déjà chargées et les compare à la
 chaîne d'ancêtres.

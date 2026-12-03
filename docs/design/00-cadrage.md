@@ -47,6 +47,10 @@ CI, quotas, tâches) se calcule dans chaque session. D'où trois limites :
 
 ## Décisions prises
 
+- **Linux et Windows.** Les décisions ci-dessous décrivent Linux. Ce qui change sous
+  Windows (transport, identité du pair, démarrage, lancement des briques,
+  distribution) et la façon dont le code sépare les deux systèmes sont décrits dans
+  `08-windows.md`.
 - **Le projet s'appelle nowcast.** En météorologie, le *nowcast* est la prévision du
   présent : l'état courant, prêt à l'emploi. Le premier nom, pulse, entrait en
   collision avec PipeWire-Pulse, dont le socket de compatibilité PulseAudio occupe déjà
