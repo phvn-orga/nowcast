@@ -97,3 +97,30 @@ jobs:
       - run: nr typecheck
       - run: nr validate
       - run: nr test
+
+  # The same checks on Windows, where the tests proper to Linux are skipped
+  # and those proper to Windows run.
+  claude-code-windows:
+    needs: changes
+    if: needs.changes.outputs.claude-code == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: clients/claude-code
+    steps:
+      # The sources as committed, without the CRLF line endings Git for
+      # Windows converts to by default.
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: clients/claude-code/package-lock.json
+      - run: npm install --global @antfu/ni@30.6.0
+      - run: nci
+      - run: nr types
+      - run: nr typecheck
+      - run: nr validate
+      - run: nr test
