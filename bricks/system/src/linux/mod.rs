@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use nowcast_types::AnchorProcess;
 
+use crate::nvidia::{self, NvidiaReading};
 use crate::process::Units;
 use crate::sources::{Disk, Filesystem, Gpu, Interface, Ping, Pressure, Process, Sources, Wifi};
 
@@ -44,7 +45,7 @@ impl System {
 impl Sources for System {
     type Sensors = Vec<sensors::Sensor>;
     type Card = gpu::Card;
-    type Nvidia = HashMap<String, gpu::NvidiaReading>;
+    type Nvidia = HashMap<String, NvidiaReading>;
 
     fn open() -> io::Result<Self> {
         Ok(Self::at(Path::new("/")))
@@ -90,7 +91,7 @@ impl Sources for System {
 
     async fn nvidia(cards: &[Self::Card]) -> Option<Self::Nvidia> {
         if gpu::wants_nvidia_smi(cards) {
-            gpu::run_nvidia_smi().await
+            nvidia::run_nvidia_smi().await
         } else {
             None
         }
