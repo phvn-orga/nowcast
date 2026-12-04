@@ -112,10 +112,20 @@ d'administration, le 2026-12-03.
   emporté avec lui, et une seule instance démarre quand deux clients le demandent en
   même temps (instances multiples `IgnoreNew`, vérifié : une seule instance). Le
   service vérifie aussi en démarrant qu'aucun autre ne répond déjà sur le socket.
+- **Une tâche par utilisateur.** La tâche se range dans un dossier `\nowcast\` du
+  planificateur et porte le SID de l'utilisateur pour nom. Chaque compte Windows de
+  la machine a ainsi la sienne, qui lance son propre service : une tâche au nom fixe
+  à la racine serait commune à tous, et le `setup` d'un compte remplacerait celle
+  d'un autre.
 - **Les réglages de la tâche sont posés par `setup`**, ceux par défaut ne convenant
   pas : pas de limite de durée (72 h par défaut), démarrage et maintien sur batterie
   (refusés par défaut). La tâche n'a pas de déclencheur : seuls les clients
   l'exécutent.
+- **Le démarrage a son propre délai, avant celui de la requête.** Un client qui ne
+  trouve pas le service exécute la tâche et attend que le service réponde, dans un
+  délai propre au démarrage ; la requête part ensuite, avec le délai entier qu'a
+  toute requête pour obtenir sa réponse. Un démarrage à froid, ou un démarrage après
+  un `reload`, ne prend ainsi rien sur le temps de réponse de la requête.
 - **Le service s'arrête après 60 s sans client**, comme sous activation par socket
   sous Linux (`03-contrats.md`) : le client le relance à la connexion suivante. Le
   chemin du démarrage sert ainsi à chaque relance, au lieu de n'être éprouvé qu'au
@@ -132,6 +142,12 @@ d'administration, le 2026-12-03.
   attendent qu'il ait quitté ; le client suivant le relance. À la fermeture de la
   session, l'arrêt est brutal : les briques meurent avec le service (voir
   « Briques »), et rien d'autre n'est à rendre.
+- **`nowcast reload` démarre un service arrêté.** Il arrête le service s'il tourne,
+  puis exécute la tâche et attend que le nouveau réponde. Sous Linux, un service
+  arrêté n'est pas réveillé (`02-clients.md`), systemd tenant le socket ; sous
+  Windows, rien ne le tient, et les clients relancent de toute façon le service à
+  la demande : le démarrer tout de suite ne change rien pour eux. L'aide de la
+  commande le dit sous Windows.
 - **Les journaux du service vont dans un fichier**, sous `%LOCALAPPDATA%\nowcast\`,
   faute de console et à la place du journal de systemd, avec une rotation et la
   trace d'une panique, la sortie d'erreur n'allant nulle part.
@@ -181,28 +197,47 @@ d'administration, le 2026-12-03.
 
 ### Les sources de la brique system
 
-Relevé par la source indiquée, sauf l'API IP Helper et `IcmpSendEcho2`, lus à
-travers les commandes PowerShell équivalentes (`Get-NetAdapter`, `Test-Connection`,
-`Get-NetRoute`) :
+Les sources telles que le module `windows` de la brique les lit :
 
 | Domaine | Source Windows |
 |---|---|
 | CPU, mémoire, swap | `sysinfo`, comme sous Linux |
 | Charge | aucune : `sysinfo` répond `Unsupported`, `load` est absent |
-| GPU NVIDIA | `nvidia-smi`, installé avec le pilote, même requête que sous Linux |
+| GPU, liste | SetupAPI, classe des cartes graphiques : une carte NVIDIA se reconnaît à son fabricant PCI (`VEN_10DE`) et prend son adresse PCI de son bus, de son numéro de périphérique et de sa fonction, son nom de sa description |
+| GPU NVIDIA, mesures | `nvidia-smi`, installé avec le pilote, même requête que sous Linux, lancé seulement si une carte NVIDIA est listée |
 | GPU AMD et autres | inconnue : ces GPU sont absents sous Windows tant que leur source n'a pas été vérifiée sur une machine équipée (voir « À trancher ») |
-| Disques | compteurs de performance `PhysicalDisk` |
-| Systèmes de fichiers | `sysinfo` (point de montage, système de fichiers, espace total et libre) |
-| Interfaces | état et débit de liaison par l'API IP Helper (`GetIfTable2`), octets par `sysinfo` |
-| Wi-Fi | inconnue : `wifi` est absent sous Windows tant que sa source n'a pas été vérifiée sur une machine en Wi-Fi (voir « À trancher ») |
-| Sondes | `IcmpSendEcho2`, sans privilège ; passerelle par `GetIpForwardTable2` |
+| Disques | compteurs de performance `PhysicalDisk`, lus bruts : octets lus et écrits, temps d'activité déduit de `% Idle Time` ; le nom d'un disque est celui de son instance de compteur, son numéro suivi des lettres de ses volumes (`0 C:`) |
+| Systèmes de fichiers | `sysinfo` : volumes fixes et amovibles, une entrée par point de montage, espace total et libre |
+| Interfaces | API IP Helper (`GetIfTable2`) : état, octets, erreurs et paquets écartés, dans les deux sens ; une interface est physique quand elle est adossée à un matériel et n'est pas la vue d'un pilote filtre |
+| Wi-Fi | inconnue : `wifi` est absent sous Windows tant que sa source n'a pas été vérifiée sur une machine en Wi-Fi (voir « À trancher ») ; une interface Wi-Fi se reconnaît quand même à son type |
+| Sondes | `IcmpSendEcho2`, sans privilège |
+| Passerelle | la route IPv4 par défaut de plus faible métrique, celle de la route plus celle de son interface comme Windows les classe, parmi les interfaces connectées (`GetIpForwardTable2`, `GetIpInterfaceTable`) |
 | Températures | aucune source générale : `sysinfo` ne trouve aucun capteur et la classe WMI des zones thermiques répond « non pris en charge » ; seule celle du GPU NVIDIA reste, par `nvidia-smi` |
 | Pression | aucune : Windows n'a pas d'équivalent de PSI, `pressure` est absent |
-| Arbre de processus | `sysinfo` (parent, mémoire, CPU, exécutable), dates de création par `GetProcessTimes` |
+| Arbre de processus | `sysinfo` pour la liste des processus et leurs parents seulement ; puis, par un handle sur chaque processus de l'arbre, date de création et temps CPU (noyau et utilisateur) par `GetProcessTimes`, mémoire par `GetProcessMemoryInfo` |
 
+- **La mémoire d'un processus est son working set privé** : ses pages privées
+  présentes en mémoire, le pendant des pages anonymes résidentes que `anon_mib`
+  compte sous Linux.
 - **Les compteurs de performance se nomment en anglais** (`PdhAddEnglishCounter`) :
   leurs noms sont traduits dans un Windows qui n'est pas en anglais, où
   `\PhysicalDisk(_Total)\...` est introuvable (vérifié sur un Windows en français).
+
+Limites connues :
+
+- **Le domaine PCI est supposé `0000`.** SetupAPI donne le bus, le périphérique et
+  la fonction, pas le domaine : l'identifiant d'une carte hors du premier domaine ne
+  correspondrait pas à celui que donne `nvidia-smi`, et la carte serait publiée sans
+  mesures.
+- **`suspended` vaut toujours `false`.** Le module ne lit pas l'état d'alimentation
+  des cartes : une carte endormie est interrogée comme une autre par `nvidia-smi`.
+- **L'espace libre d'un système de fichiers ignore les quotas.** C'est l'espace
+  libre du volume, pas ce que l'utilisateur peut encore y écrire comme sous Linux :
+  un quota de disque n'y est pas retranché.
+- **Un processus né et mort entre deux lectures ne compte pas.** Windows ne garde
+  pas, chez un parent, le temps CPU des enfants qu'il a attendus, le pendant de
+  `cutime` et `cstime` : le temps d'un processus apparu et disparu entre deux
+  lectures est perdu pour l'arbre.
 
 ### Répertoires
 
