@@ -18,7 +18,9 @@ pub(crate) trait BrickGroup: Sized + Send + 'static {
     /// would fail with.
     fn command(program: &str, brick: &BrickDeclaration) -> io::Result<Command>;
 
-    /// The group of `child`, just spawned from [`Self::command`].
+    /// The group of `child`, just spawned from [`Self::command`]. The
+    /// command may hold the child until it is in its group: once this
+    /// returns, it runs.
     fn of(child: &Child) -> io::Result<Self>;
 
     /// Asks every process of the group to exit.
