@@ -3,12 +3,38 @@
 // writes to and ends.
 
 import type { HttpResponse, On, ProcessSpawnChunk, ProcessSpawnResult } from 'claude-code'
-import { mock } from 'claude-code/testing'
+import { mock, test } from 'claude-code/testing'
 import type { Engine, MockClock, Plugin } from 'claude-code/testing'
 import type { NowcastFlow, NowcastStream, NowcastSubscription } from '../types'
 import { OLDEST_SERVICE } from '../hooks/version'
 
-export const SOCKET = '/run/user/1000/nowcast/nowcast.sock'
+/** Whether the tests run on Windows, told by how this file's URL spells its path. */
+export const ON_WINDOWS = /^file:\/\/\/[A-Za-z]:/.test((import.meta as { url?: string }).url ?? '')
+
+/** `test` for what only one system has, skipped on the other. */
+export const onLinux: typeof test = ON_WINDOWS ? () => undefined : test
+export const onWindows: typeof test = ON_WINDOWS ? test : () => undefined
+
+/** The environment the service's socket is found from, on either system. */
+export const ENV = { XDG_RUNTIME_DIR: '/run/user/1000', LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' }
+
+export const SOCKET = ON_WINDOWS ? 'C:\\Users\\u\\AppData\\Local\\nowcast\\nowcast.sock' : '/run/user/1000/nowcast/nowcast.sock'
+
+/** Why there is no socket, when the environment does not tell it. */
+export const NO_SOCKET = ON_WINDOWS
+  ? 'neither NOWCAST_SOCKET nor an absolute LOCALAPPDATA is set'
+  : 'neither NOWCAST_SOCKET nor an absolute XDG_RUNTIME_DIR is set'
+
+/**
+ * Whether the engine's spelling of a path is a test's. On Windows the engine
+ * resolves a path before a hook sees it, `/lab/x` becoming `C:\lab\x` on
+ * the current drive: the drive and the separators are left out.
+ */
+export function samePath(engine: string, given: string): boolean {
+  if (!ON_WINDOWS) return engine === given
+  const plain = (path: string) => path.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/')
+  return plain(engine) === plain(given)
+}
 
 /** One `$.http.fetch` the mod made. */
 export type Request = { method: string; url: string; body: string | undefined; socketPath: string | undefined }
@@ -162,12 +188,12 @@ const SERVICE = { status: 200, text: '{"path":null}' }
 
 export function world(on: On, options: WorldOptions = {}): World {
   const clock = mock.clock(on, { now: 1_000_000 })
-  mock.env(on, options.env ?? { XDG_RUNTIME_DIR: '/run/user/1000' })
+  mock.env(on, options.env ?? ENV)
   const requests: Request[] = []
   const children: Child[] = []
   const session = { id: 'session-1' }
 
-  on('fs.exists', (_, e) => ({ value: options.files?.includes(e.path) ?? false }))
+  on('fs.exists', (_, e) => ({ value: options.files?.some(file => samePath(e.path, file)) ?? false }))
   on('session.id', () => ({ value: session.id }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))

@@ -54,6 +54,15 @@ test('directories resolve from the one before, and what the shell expands is unk
   expect(resolveDir('/a', '-')).toBeUndefined()
 })
 
+test('a directory on a drive, as on Windows, keeps its drive', () => {
+  expect(resolveDir('C:/a/b', '../c')).toBe('C:/a/c')
+  expect(resolveDir('C:/a', '..')).toBe('C:/')
+  expect(resolveDir('C:/a', 'D:/x/../y')).toBe('D:/y')
+  expect(resolveDir('C:/a', '/tmp')).toBe('/tmp')
+  // Without a drive around it, `C:` is a directory's name.
+  expect(resolveDir('/a', 'C:/x')).toBe('/a/C:/x')
+})
+
 test('git push, in any form, refreshes the PR and pipelines of its push remote', () => {
   expect(actions('git push')).toEqual([{ types: PR, target: { dir: CWD } }])
   expect(actions('git push -u origin HEAD')).toEqual([{ types: PR, target: { dir: CWD, name: 'origin' } }])

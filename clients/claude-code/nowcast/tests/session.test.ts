@@ -2,7 +2,7 @@
 // each change, one stream per session (contract section 3, "Session").
 
 import { expect, test } from 'claude-code/testing'
-import { SOCKET, START, update, world } from './world'
+import { NO_SOCKET, SOCKET, START, update, world } from './world'
 
 const RESUME = { id: 'session-1' }
 
@@ -36,7 +36,7 @@ test('without a socket path, the stream still starts and the state says why', as
   expect(w.stream()).toEqual({
     session: 'session-1',
     status: 'starting',
-    error: 'neither NOWCAST_SOCKET nor an absolute XDG_RUNTIME_DIR is set',
+    error: NO_SOCKET,
   })
 })
 
