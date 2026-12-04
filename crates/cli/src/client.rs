@@ -465,6 +465,8 @@ pub fn percent_encode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use nowcast_platform::{Listener, SystemListener};
+
     use super::*;
 
     fn reply(status: u16, body: &str) -> Reply {
@@ -474,28 +476,41 @@ mod tests {
         }
     }
 
+    fn session() -> Declaration {
+        Declaration {
+            id: nowcast_types::SessionId::new("s"),
+            replace: true,
+        }
+    }
+
     /// A service that accepts connections and never answers.
-    #[cfg(unix)]
     fn stuck_service() -> (tempfile::TempDir, Client) {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("nowcast.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let listener = SystemListener::bind(&socket).unwrap();
         tokio::spawn(async move {
             let mut held = Vec::new();
-            while let Ok((stream, _)) = listener.accept().await {
+            while let Ok(stream) = listener.accept().await {
                 held.push(stream);
             }
         });
-        let session = Declaration {
-            id: nowcast_types::SessionId::new("s"),
-            replace: true,
-        };
-        let mut client = Client::new(socket, session);
+        let mut client = Client::new(socket, session());
         client.timeout = Duration::from_millis(100);
         (dir, client)
     }
 
-    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_service_has_no_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("nowcast.sock");
+        let client = Client::new(socket.clone(), session());
+        assert!(client.status().await.unwrap().is_none());
+        // The socket a service left behind.
+        drop(SystemListener::bind(&socket).unwrap());
+        assert!(socket.exists());
+        assert!(client.status().await.unwrap().is_none());
+    }
+
     #[tokio::test]
     async fn a_stuck_service_times_out() {
         let (_dir, client) = stuck_service();
@@ -510,7 +525,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_stream_that_never_opens_times_out() {
         let (_dir, client) = stuck_service();

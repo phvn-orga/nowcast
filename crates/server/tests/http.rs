@@ -1,10 +1,7 @@
 //! The server against the fakes of every module: the client API conformance
 //! suite, then the cases the contract leaves to the server.
 
-// The clients connect over a Unix socket.
-#![cfg(unix)]
-
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -14,7 +11,7 @@ use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use nowcast_conformance::api::{ApiHarness, ApiSubject, ProbeMode, REFUSAL_CODE, encode};
 use nowcast_conformance::{block_on, probe};
-use nowcast_platform::{Listener, SystemListener};
+use nowcast_platform::{Connection, Listener, SystemConnection, SystemListener};
 use nowcast_server::{MAX_BODY, Server};
 use nowcast_traits::fake::{FakeDiscovery, FakeIdentity, FakeRouter, FakeSessions, FakeSupervisor};
 use nowcast_traits::{
@@ -25,7 +22,6 @@ use nowcast_types::QualifiedFlowId;
 use nowcast_types::{BrickName, Event, EventId, StreamEvent, SubscriptionId};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::net::UnixStream;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -164,13 +160,13 @@ impl Response {
 }
 
 async fn send(
-    socket: &PathBuf,
+    socket: &Path,
     method: &str,
     path: &str,
     headers: &[(&str, &str)],
     body: impl Into<Bytes>,
 ) -> hyper::Response<Incoming> {
-    let stream = UnixStream::connect(socket)
+    let stream = SystemConnection::connect(socket)
         .await
         .expect("the server listens");
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -896,7 +892,7 @@ fn the_stream_ends_when_the_router_drops_the_anchor() {
 fn several_requests_share_one_connection() {
     run(async {
         let harness = start(ProbeMode::Ready);
-        let stream = UnixStream::connect(&harness.socket).await.unwrap();
+        let stream = SystemConnection::connect(&harness.socket).await.unwrap();
         let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .unwrap();
