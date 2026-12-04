@@ -1,14 +1,17 @@
-//! The gateway, from the routing table (`GetIpForwardTable2`), and ICMP
-//! probes through `IcmpSendEcho2`, which needs no privilege.
+//! The gateway, from the routing table (`GetIpForwardTable2`) and the
+//! interfaces' metrics (`GetIpInterfaceTable`), and ICMP probes through
+//! `IcmpSendEcho2`, which needs no privilege.
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::ptr;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GetIpForwardTable2, ICMP_ECHO_REPLY, IP_SUCCESS, IcmpCloseHandle, IcmpCreateFile,
-    IcmpSendEcho2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
+    FreeMibTable, GetIpForwardTable2, GetIpInterfaceTable, ICMP_ECHO_REPLY, IP_SUCCESS,
+    IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho2, MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2,
+    MIB_IPINTERFACE_ROW, MIB_IPINTERFACE_TABLE,
 };
 use windows_sys::Win32::Networking::WinSock::AF_INET;
 
@@ -17,7 +20,8 @@ use crate::sources::Ping;
 /// How long a ping waits for its reply.
 const TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The gateway of the IPv4 default route with the lowest metric.
+/// The gateway of the IPv4 default route Windows uses: the one with the
+/// lowest metric, its interface's included.
 pub fn gateway() -> Option<Ipv4Addr> {
     let mut table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
     // SAFETY: `table` is a valid place for the table's address.
@@ -32,22 +36,55 @@ pub fn gateway() -> Option<Ipv4Addr> {
             (*table).NumEntries as usize,
         )
     };
+    let interfaces = interface_metrics();
+    // Windows ranks a route by its metric plus its interface's: a route on
+    // an interface that is not connected is not used.
     let routes: Vec<Route> = rows
         .iter()
-        .map(|row| Route {
-            prefix_length: row.DestinationPrefix.PrefixLength,
-            // SAFETY: an IPv4 table's next hops are IPv4 addresses, kept in
-            // network order.
-            next_hop: Ipv4Addr::from(
-                unsafe { row.NextHop.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes(),
-            ),
-            metric: row.Metric,
+        .filter_map(|row| {
+            Some(Route {
+                prefix_length: row.DestinationPrefix.PrefixLength,
+                // SAFETY: an IPv4 table's next hops are IPv4 addresses, kept
+                // in network order.
+                next_hop: Ipv4Addr::from(
+                    unsafe { row.NextHop.Ipv4.sin_addr.S_un.S_addr }.to_ne_bytes(),
+                ),
+                metric: row
+                    .Metric
+                    .saturating_add(*interfaces.get(&row.InterfaceIndex)?),
+            })
         })
         .collect();
     // SAFETY: the table came from `GetIpForwardTable2`, and `rows` is not
     // used past this point.
     unsafe { FreeMibTable(table.cast()) };
     default_gateway(&routes)
+}
+
+/// The metric of each connected IPv4 interface, by index.
+fn interface_metrics() -> HashMap<u32, u32> {
+    let mut table: *mut MIB_IPINTERFACE_TABLE = ptr::null_mut();
+    // SAFETY: `table` is a valid place for the table's address.
+    if unsafe { GetIpInterfaceTable(AF_INET, &mut table) } != ERROR_SUCCESS {
+        return HashMap::new();
+    }
+    // SAFETY: the call succeeded: `table` holds `NumEntries` rows, until it
+    // is freed below.
+    let rows = unsafe {
+        std::slice::from_raw_parts(
+            ptr::addr_of!((*table).Table).cast::<MIB_IPINTERFACE_ROW>(),
+            (*table).NumEntries as usize,
+        )
+    };
+    let metrics = rows
+        .iter()
+        .filter(|row| row.Connected)
+        .map(|row| (row.InterfaceIndex, row.Metric))
+        .collect();
+    // SAFETY: the table came from `GetIpInterfaceTable`, and `rows` is not
+    // used past this point.
+    unsafe { FreeMibTable(table.cast()) };
+    metrics
 }
 
 /// A route of the routing table.
