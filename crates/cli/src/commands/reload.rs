@@ -28,11 +28,11 @@ pub async fn reload(
     out: &mut impl Write,
 ) -> Result<(), CliError> {
     if socket_given {
-        return Err(CliError::Usage(
-            "reload restarts the service systemd runs, not one on a socket given \
-             (--socket, NOWCAST_SOCKET)"
-                .into(),
-        ));
+        return Err(CliError::Usage(format!(
+            "reload restarts the service {} runs, not one on a socket given \
+             (--socket, NOWCAST_SOCKET)",
+            Manager::NAME
+        )));
     }
     match Manager::state() {
         Some(Units::Current) => {}
