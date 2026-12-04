@@ -23,7 +23,8 @@ pub mod units {
     /// The scheduled task running the service, in the Task Scheduler's XML,
     /// with `@NOWCASTD@` in place of the path of `nowcastd.exe`. It has no
     /// trigger: the clients run it. It runs for as long as the service
-    /// does, on battery too, and never twice at once.
+    /// does, on battery too, never twice at once, and at normal priority,
+    /// where a task defaults to below normal (7).
     pub const TASK: &str = include_str!("../task/nowcast.xml");
 }
 
@@ -109,6 +110,7 @@ mod tests {
             "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
             "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>",
             "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+            "<Priority>5</Priority>",
         ] {
             assert!(TASK.contains(setting), "{setting}");
         }
