@@ -268,18 +268,16 @@ mod tests {
         assert_eq!(fake.secrets.kept(Forge::GitHub), None);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_configuration_not_written_keeps_the_token_it_names() {
-        use std::os::unix::fs::PermissionsExt;
-
         let fake = Fake::new();
         fake.choose(Forge::Azure, Some(Source::Token), Some("pat"));
-        let dir = fake.credentials.config_path().unwrap().parent().unwrap();
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        // A directory where the file is first written makes the write fail,
+        // on every system.
+        let path = fake.credentials.config_path().unwrap();
+        std::fs::create_dir(path.with_extension("toml.partial")).unwrap();
         let mut ask = answers(&[None, None], &[]);
         let result = configure(&mut ask, &fake.credentials).await;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(result.unwrap_err().starts_with("cannot write"));
         assert_eq!(fake.credentials.source(Forge::Azure), Some(Source::Token));
         assert_eq!(fake.secrets.kept(Forge::Azure).as_deref(), Some("pat"));

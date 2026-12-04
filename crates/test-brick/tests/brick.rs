@@ -1,8 +1,5 @@
 //! The test brick, as a process, against the brick side of contract section 4.
 
-// The suite anchors on this process through /proc, on Linux only so far.
-#![cfg(unix)]
-
 use nowcast_conformance::brick::BrickSubject;
 use nowcast_conformance::probe;
 use nowcast_test_brick::{CONTROL_VAR, MODE_VAR};

@@ -5,9 +5,6 @@
 //! brick's own file with it: the file must load, and declare exactly the
 //! conformance probe.
 
-// The suite links declarations and takes Unix paths, on Linux only so far.
-#![cfg(unix)]
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -134,6 +131,10 @@ impl ManifestSubject for Section1 {
     }
 }
 
+// The suite's absolute command is a Unix path, which Windows reads as
+// relative: on Linux only until the contract says what an absolute command
+// is on Windows.
+#[cfg(unix)]
 nowcast_conformance::manifest_suite!(Section1);
 
 /// The shipped file loads, and declares the probe of the API and supervisor

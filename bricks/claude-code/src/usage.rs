@@ -22,7 +22,8 @@ const USAGE_PATH: &str = "/api/oauth/usage";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Where Claude Code keeps its files, under the user's home.
+/// Where Claude Code keeps its files, under the user's home: `HOME` on
+/// Linux, the profile (`%USERPROFILE%`) on Windows.
 #[derive(Debug, Clone)]
 pub struct Paths {
     /// `~/.claude/.credentials.json`, which holds the OAuth token.
@@ -34,7 +35,7 @@ pub struct Paths {
 impl Paths {
     pub fn under(home: &Path) -> Self {
         Self {
-            credentials: home.join(".claude/.credentials.json"),
+            credentials: home.join(".claude").join(".credentials.json"),
             claude_json: home.join(".claude.json"),
         }
     }

@@ -22,6 +22,10 @@ toml = "1.2.0"
 [target.'cfg(unix)'.dependencies]
 oo7 = "0.7.0"
 
+[target.'cfg(windows)'.dependencies]
+keyring-core = "1.1.0"
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt", "io-std", "io-util", "macros", "sync", "time", "process", "net"] }

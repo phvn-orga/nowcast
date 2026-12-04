@@ -36,7 +36,7 @@ use crate::model::State;
 use crate::provider::{BranchReading, Failure, Head, Provider, Reading, Repo, Updates, Watch};
 use crate::tools::http::{self, Http, encode};
 use crate::tools::pace::{Pace, Rhythm};
-use crate::tools::remote;
+use crate::tools::{program, remote};
 use detect::{Detected, Detection, Interest};
 use issues::Tracker;
 
@@ -385,7 +385,7 @@ fn basic(pat: &str) -> String {
 
 /// `az`'s token as a bearer, and when to ask for a new one.
 async fn az_token() -> Option<(String, Option<Instant>)> {
-    let output = tokio::process::Command::new("az")
+    let output = tokio::process::Command::from(program::command("az"))
         .args(["account", "get-access-token", "--resource", RESOURCE])
         .args(["--output", "json"])
         .stdin(std::process::Stdio::null())
