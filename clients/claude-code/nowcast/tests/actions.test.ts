@@ -61,6 +61,13 @@ test('a directory on a drive, as on Windows, keeps its drive', () => {
   expect(resolveDir('C:/a', '/tmp')).toBe('/tmp')
   // Without a drive around it, `C:` is a directory's name.
   expect(resolveDir('/a', 'C:/x')).toBe('/a/C:/x')
+  // As Git Bash writes them: a drive mounted at `/d`, `\` separators, a drive in lower case.
+  expect(resolveDir('C:/a', '/d/x')).toBe('D:/x')
+  expect(resolveDir('C:/a', '/c')).toBe('C:/')
+  expect(resolveDir('C:/a', 'C:\\x\\y')).toBe('C:/x/y')
+  expect(resolveDir('C:/a', 'b\\c')).toBe('C:/a/b/c')
+  expect(resolveDir('C:/a', 'd:/x')).toBe('D:/x')
+  expect(resolveDir('/a', '/d/x')).toBe('/d/x')
 })
 
 test('git push, in any form, refreshes the PR and pipelines of its push remote', () => {

@@ -310,7 +310,8 @@ export function basename(path: string): string {
 /**
  * `path` from `base`, normalised; undefined when the shell would expand it or
  * `base` is not known. A `base` on a drive (`C:/x`, as on Windows) keeps it
- * for a relative `path`, and a `path` on a drive is then absolute as well.
+ * for a relative `path`, and a `path` on a drive is then absolute as well,
+ * written as Git Bash takes it (see `onDrive`).
  */
 export function resolveDir(base: string | undefined, path: string | undefined): string | undefined {
   if (path === undefined || path === '' || path === '-' || path.startsWith('~') || /[$`*?]/.test(path)) {
@@ -318,10 +319,11 @@ export function resolveDir(base: string | undefined, path: string | undefined): 
   }
   if (!path.startsWith('/') && base === undefined) return undefined
   const drive = base?.match(DRIVE)?.[0]
-  const own = drive === undefined ? undefined : path.match(DRIVE)?.[0]
-  const from = own ?? (path.startsWith('/') ? '' : (drive ?? ''))
+  const given = drive === undefined ? path : onDrive(path)
+  const own = drive === undefined ? undefined : given.match(DRIVE)?.[0]
+  const from = own ?? (given.startsWith('/') ? '' : (drive ?? ''))
   const full =
-    own !== undefined ? path.slice(own.length) : path.startsWith('/') ? path : `${base?.slice(from.length)}/${path}`
+    own !== undefined ? given.slice(own.length) : given.startsWith('/') ? given : `${base?.slice(from.length)}/${given}`
   const parts: string[] = []
   for (const part of full.split('/')) {
     if (part === '' || part === '.') continue
@@ -333,6 +335,18 @@ export function resolveDir(base: string | undefined, path: string | undefined): 
 
 /** The drive a path starts on, before the `/` of its root. */
 const DRIVE = /^[A-Za-z]:(?=\/)/
+
+/**
+ * `path` as Git Bash, the session's shell on Windows, takes it, in the form
+ * the mod compares paths in (`C:/Users/u`): `\` separates as `/` does, a
+ * drive is mounted at `/c`, and its letter is a capital.
+ */
+function onDrive(path: string): string {
+  const slashed = path.replaceAll('\\', '/')
+  const mounted = slashed.replace(/^\/([A-Za-z])(?=\/|$)/, (_, letter: string) => `${letter}:`)
+  const rooted = /^[A-Za-z]:$/.test(mounted) ? `${mounted}/` : mounted
+  return rooted.replace(/^[a-z]:/, drive => drive.toUpperCase())
+}
 
 /**
  * The forge actions of a successful shell command run in `cwd`, `output`
