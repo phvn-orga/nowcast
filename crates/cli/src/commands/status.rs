@@ -209,7 +209,10 @@ fn health_style(health: Health, colors: bool) -> Style {
 /// The line saying to run `nowcast setup`, when the units need it.
 fn setup_line(text: &mut String, setup: Option<Units>) {
     let why = match setup {
-        Some(Units::Missing) => "missing: run nowcast setup to let systemd start the service",
+        Some(Units::Missing) => &format!(
+            "missing: run nowcast setup to let {} start the service",
+            Manager::NAME
+        ),
         Some(Units::Outdated) => "outdated: run nowcast setup again",
         Some(Units::Current) | None => return,
     };
@@ -261,8 +264,11 @@ mod tests {
         );
         assert_eq!(
             readable("0.2.0", None, Some(Units::Missing), true),
-            "service    stopped\ninstalled  0.2.0\n\
-             setup      missing: run nowcast setup to let systemd start the service\n"
+            format!(
+                "service    stopped\ninstalled  0.2.0\n\
+                 setup      missing: run nowcast setup to let {} start the service\n",
+                Manager::NAME
+            )
         );
     }
 

@@ -1,23 +1,29 @@
 //! The nowcast daemon: assembles the modules and serves the client API on the
 //! service's Unix socket. [`run`] is the whole service; the `nowcast` binary
-//! runs it as `nowcast daemon`.
+//! runs it as `nowcast daemon`, and on Windows `nowcastd.exe` runs it too.
 //!
-//! Started by systemd on the first connection (`systemd/nowcast.socket`), it
-//! takes the listening socket systemd passes. Started by hand, it binds
-//! `$XDG_RUNTIME_DIR/nowcast/nowcast.sock` itself.
+//! On Linux, started by systemd on the first connection
+//! (`systemd/nowcast.socket`), it takes the listening socket systemd passes.
+//! Started by hand, it binds `$XDG_RUNTIME_DIR/nowcast/nowcast.sock` itself.
+//! On Windows, it always binds its socket, under `%LOCALAPPDATA%\nowcast\`,
+//! started by the scheduled task a client runs when it finds no service, or
+//! by hand.
 //!
-//! It stops on `SIGTERM` or `SIGINT`, and, when systemd passed the socket,
-//! once it has had no connection and no subscription for 60 s
-//! (`IDLE_TIMEOUT`): systemd keeps the socket and starts it again on the
-//! next connection. `NOWCAST_IDLE_TIMEOUT` sets that delay in seconds
-//! (decimals allowed); set, it applies to a daemon started by hand too,
-//! which otherwise runs until stopped. On every stop, the connections close
-//! first, then each brick gets `shutdown`, `SIGTERM` 5 s later and `SIGKILL`
-//! 5 s after that, the supervisor's delays, until it exits.
+//! It stops on `SIGTERM` or `SIGINT` (Ctrl+C on Windows), on Windows when a
+//! client asks it to (`POST /v1/service/stop`), and, when systemd passed the
+//! socket or on Windows, once it has had no connection and no subscription
+//! for 60 s (`IDLE_TIMEOUT`): the next connection starts it again.
+//! `NOWCAST_IDLE_TIMEOUT` sets that delay in seconds (decimals allowed);
+//! set, it applies to a daemon started by hand too, which otherwise runs
+//! until stopped on Linux. On every stop, the connections close first, then
+//! each brick gets `shutdown`, `SIGTERM` 5 s later and `SIGKILL` 5 s after
+//! that, the supervisor's delays, until it exits.
 //!
-//! Logs go to stderr, which the journal collects under systemd. `NOWCAST_LOG`
-//! sets the filter, in `tracing_subscriber::EnvFilter` syntax, `info` by
-//! default.
+//! Logs go to stderr, which the journal collects under systemd, or on Windows
+//! when stderr is not a terminal, as for the service its task starts, to daily
+//! files under `%LOCALAPPDATA%\nowcast\logs\`, a panic included.
+//! `NOWCAST_LOG` sets the filter, in `tracing_subscriber::EnvFilter` syntax,
+//! `info` by default.
 //!
 //! What depends on the system (the socket passed, the stop requests, the
 //! idle exit, the logs) goes through the `Host` trait of `host.rs`,
@@ -30,9 +36,8 @@ mod host;
 mod sys;
 
 /// What the running system's service manager needs from the binary: on
-/// Linux, the systemd user units `SOCKET_UNIT` and `SERVICE_UNIT`.
-// Empty on Windows until its scheduled task is written.
-#[allow(unused_imports)]
+/// Linux, the systemd user units `SOCKET_UNIT` and `SERVICE_UNIT`; on
+/// Windows, the scheduled task `TASK`.
 pub use sys::units::*;
 
 use std::error::Error;
@@ -50,6 +55,7 @@ use nowcast_server::Server;
 use nowcast_sessions::SessionRegistry;
 use nowcast_supervisor::{BrickSupervisor, Config, ProcessLauncher};
 use nowcast_traits::Discovery;
+use tokio::sync::Notify;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
@@ -163,15 +169,30 @@ fn init_logging() {
         .with_default_directive(LevelFilter::INFO.into())
         .with_env_var("NOWCAST_LOG")
         .from_env_lossy();
-    let Logs::Stderr { stamped } = System::logs();
-    let logs = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal());
-    if stamped {
-        logs.without_time().init();
-    } else {
-        logs.init();
+    match System::logs() {
+        Logs::Stderr { stamped } => {
+            let logs = tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_writer(std::io::stderr)
+                .with_ansi(std::io::stderr().is_terminal());
+            if stamped {
+                logs.without_time().init();
+            } else {
+                logs.init();
+            }
+        }
+        Logs::Files(files) => {
+            tracing_subscriber::fmt()
+                .with_env_filter(filter)
+                .with_writer(files)
+                .with_ansi(false)
+                .init();
+            // Its default message would go to a stderr that goes nowhere.
+            std::panic::set_hook(Box::new(|panic| {
+                let backtrace = std::backtrace::Backtrace::force_capture();
+                tracing::error!("{panic}\n{backtrace}");
+            }));
+        }
     }
 }
 
@@ -185,6 +206,7 @@ async fn serve(
     let (listener, _bound) = socket.listen()?;
     // Registered before serving, so that a stop request is never missed.
     let stop = System::stop_requests()?;
+    let asked = System::stops_on_request().then(|| Arc::new(Notify::new()));
 
     match dirs.native_dir() {
         Ok(dir) => refresh_natives(&dir, natives),
@@ -210,6 +232,7 @@ async fn serve(
         sessions,
         started_at: SystemTime::now(),
         validators: Default::default(),
+        stop: asked.clone(),
     };
     let serving = async move {
         match idle {
@@ -218,9 +241,17 @@ async fn serve(
         }
     };
 
+    let asked = async move {
+        match asked {
+            Some(asked) => asked.notified().await,
+            None => std::future::pending().await,
+        }
+    };
+
     tokio::select! {
         () = serving => {}
         () = stop => {}
+        () = asked => tracing::info!("asked to stop, stopping"),
     }
     // The server is dropped by now, and every connection closed with it: no
     // subscription can launch a brick any more. A stop request arriving from

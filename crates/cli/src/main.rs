@@ -52,7 +52,7 @@ fn main() -> ExitCode {
         }
         Command::Setup { bricks, remove } => {
             let result = if *remove {
-                commands::setup::remove()
+                commands::setup::remove(&|| client(&cli))
             } else {
                 commands::setup::setup(bricks, &|| client(&cli))
             };
@@ -111,11 +111,25 @@ fn brick(name: &str, configure: bool) -> ExitCode {
     }
 }
 
-/// A client of the service the options and environment designate.
+/// A client of the service the options and environment designate. A
+/// command that needs the service starts it when the system's service
+/// manager does not, unless the socket is given: then it is not the one the
+/// service manager runs. `status` and `live` only tell what runs, and
+/// `reload` and `setup --remove` stop it.
 fn client(cli: &Cli) -> Result<Client, CliError> {
     let socket = config::socket_path(cli.socket.clone(), nowcast_platform::dirs().socket_path())?;
     let session = config::session(cli.session.clone(), std::process::id())?;
-    Ok(Client::new(socket, session))
+    let needs_service = matches!(
+        cli.command,
+        Command::Get { .. }
+            | Command::Refresh { .. }
+            | Command::Input { .. }
+            | Command::Subscribe { .. }
+            | Command::Watch { .. }
+            | Command::Bricks { .. }
+            | Command::Setup { remove: false, .. }
+    );
+    Ok(Client::new(socket, session).starting(needs_service && cli.socket.is_none()))
 }
 
 async fn run(cli: Cli) -> Result<(), CliError> {

@@ -15,6 +15,8 @@ pub(crate) enum Route<'a> {
     Session,
     /// `GET /v1/service`
     Service,
+    /// `POST /v1/service/stop`
+    Stop,
     /// `GET /v1/status`
     Status,
     /// `POST /v1/subscriptions`
@@ -48,6 +50,7 @@ impl<'a> Route<'a> {
         let (route, allowed) = match segments.as_slice() {
             ["session"] => (Self::Session, Method::PUT),
             ["service"] => (Self::Service, Method::GET),
+            ["service", "stop"] => (Self::Stop, Method::POST),
             ["status"] => (Self::Status, Method::GET),
             ["subscriptions"] => (Self::Subscribe, Method::POST),
             ["subscriptions", id] => (Self::Unsubscribe(id), Method::DELETE),
@@ -156,6 +159,7 @@ mod tests {
     fn every_route_parses() {
         assert_eq!(parse(Method::PUT, "/v1/session"), Ok(Route::Session));
         assert_eq!(parse(Method::GET, "/v1/service"), Ok(Route::Service));
+        assert_eq!(parse(Method::POST, "/v1/service/stop"), Ok(Route::Stop));
         assert_eq!(parse(Method::GET, "/v1/status"), Ok(Route::Status));
         assert_eq!(
             parse(Method::POST, "/v1/subscriptions"),

@@ -13,12 +13,15 @@ nowcast-server = { path = "../server" }
 nowcast-sessions = { path = "../sessions" }
 nowcast-supervisor = { path = "../supervisor" }
 nowcast-traits = { path = "../traits" }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "macros"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "macros", "sync"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = "1.1.6"
+
+[target.'cfg(windows)'.dependencies]
+tracing-appender = "0.2.5"
 
 [dev-dependencies]
 nowcast-test-brick = { path = "../test-brick" }
@@ -29,3 +32,6 @@ tokio = { version = "1.54.1", features = ["rt", "macros", "time"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "1.1.6", features = ["net", "process"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+uds_windows = "1.2.1"

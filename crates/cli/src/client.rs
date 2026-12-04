@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use crate::config::Declaration;
 use crate::error::CliError;
+use crate::service::{Manager, ServiceManager};
 use crate::sse::{SseEvent, SseParser};
 
 /// How long a request may wait for its whole answer, or a stream for its
@@ -31,6 +32,9 @@ pub struct Client {
     socket: PathBuf,
     session: Declaration,
     timeout: Duration,
+    /// Whether to have the service manager start the service when nothing
+    /// listens on the socket (see [`Client::starting`]).
+    starts: bool,
 }
 
 impl Client {
@@ -39,7 +43,16 @@ impl Client {
             socket,
             session,
             timeout: ANSWER_TIMEOUT,
+            starts: false,
         }
+    }
+
+    /// With `starts`, a request that finds nothing listening on the socket
+    /// has the service manager start the service, and is sent once it
+    /// answers, where the service manager does not start it on the
+    /// connection itself (on Windows). For the service's own socket only.
+    pub fn starting(self, starts: bool) -> Self {
+        Self { starts, ..self }
     }
 
     /// The socket the service listens on.
@@ -99,16 +112,22 @@ impl Client {
         reply.expect(StatusCode::OK)?.json()
     }
 
+    /// `POST /v1/service/stop`, which needs no session: the service stops,
+    /// closing its connections, this one included.
+    // Asked by the Windows service manager only.
+    #[allow(dead_code)]
+    pub async fn stop_service(&self) -> Result<(), CliError> {
+        let reply = self.call(Method::POST, "/v1/service/stop", None).await?;
+        reply.expect(StatusCode::ACCEPTED).map(drop)
+    }
+
     /// `GET /v1/status`, which needs no session; `None` when nothing listens
     /// on the socket, the service being stopped.
     pub async fn status(&self) -> Result<Option<Value>, CliError> {
         // Tried apart from the request, so that a stopped service is told
         // from a broken one by the error's kind rather than its text.
         if let Err(e) = SystemConnection::connect(&self.socket).await
-            && matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-            )
+            && is_stopped(&e)
         {
             return Ok(None);
         }
@@ -131,9 +150,15 @@ impl Client {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Result<Response<Incoming>, CliError> {
-        let stream = SystemConnection::connect(&self.socket)
-            .await
-            .map_err(|e| self.unreachable(e))?;
+        let stream = match SystemConnection::connect(&self.socket).await {
+            Ok(stream) => stream,
+            Err(e) if self.starts && is_stopped(&e) && Manager::start(&self.socket).await? => {
+                SystemConnection::connect(&self.socket)
+                    .await
+                    .map_err(|e| self.unreachable(e))?
+            }
+            Err(e) => return Err(self.unreachable(e)),
+        };
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| self.unreachable(e))?;
@@ -446,6 +471,15 @@ impl Reply {
             )),
         }
     }
+}
+
+/// Whether connecting failed for want of a service: no socket, or nothing
+/// listening on it.
+fn is_stopped(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+    )
 }
 
 /// Percent-encodes everything but unreserved characters, so that a flow id,

@@ -16,6 +16,7 @@ use cliclack::log;
 use nowcast_daemon::{SERVICE_UNIT, SOCKET_UNIT};
 
 use super::{ServiceManager, Units};
+use crate::client::Client;
 use crate::error::CliError;
 
 const SOCKET: &str = "nowcast.socket";
@@ -27,6 +28,9 @@ const WANTS: &str = "sockets.target.wants/nowcast.socket";
 pub(crate) struct Manager;
 
 impl ServiceManager for Manager {
+    const NAME: &'static str = "systemd";
+    const OUTDATED: &'static str = "the systemd units are outdated";
+
     /// Where the units go, the path the service runs from, and the units.
     type Plan = (PathBuf, String, UnitFiles);
 
@@ -51,7 +55,7 @@ impl ServiceManager for Manager {
         Ok(())
     }
 
-    fn remove() -> Result<(), CliError> {
+    fn remove(_client: &dyn Fn() -> Result<Client, CliError>) -> Result<(), CliError> {
         let units = units_dir()?;
         cliclack::intro("nowcast setup --remove")?;
         let present: Vec<&str> = [SOCKET, SERVICE]
@@ -100,7 +104,13 @@ impl ServiceManager for Manager {
         waits_for_a_connection(&systemd_states())
     }
 
-    fn restart() -> Result<(), CliError> {
+    /// Never: systemd starts it on the first connection, when its socket is
+    /// enabled.
+    async fn start(_socket: &Path) -> Result<bool, CliError> {
+        Ok(false)
+    }
+
+    async fn restart(_client: &Client) -> Result<(), CliError> {
         systemctl(&["restart", SERVICE])
     }
 }
