@@ -7,7 +7,7 @@ mod input;
 mod refresh;
 mod reload;
 pub mod setup;
-pub(crate) mod status;
+mod status;
 mod subscribe;
 mod watch;
 

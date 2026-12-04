@@ -18,6 +18,7 @@ mod error;
 mod live;
 mod native;
 mod output;
+mod service;
 mod sse;
 
 use std::io;

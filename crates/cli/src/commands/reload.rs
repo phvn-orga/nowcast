@@ -10,9 +10,8 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::client::Client;
-use crate::commands::setup::{SERVICE, Units, systemctl, units_state};
-use crate::commands::status::{systemd_states, waits_for_a_connection};
 use crate::error::CliError;
+use crate::service::{Manager, ServiceManager, Units};
 
 /// How long the running service has to tell its version before the restart:
 /// one that no longer answers is what a restart is for.
@@ -33,7 +32,7 @@ pub async fn reload(
                 .into(),
         ));
     }
-    match units_state() {
+    match Manager::state() {
         Some(Units::Current) => {}
         Some(Units::Outdated) => {
             return Err(CliError::Setup(
@@ -46,7 +45,7 @@ pub async fn reload(
             ));
         }
     }
-    if waits_for_a_connection(&systemd_states()) {
+    if Manager::waiting() {
         if json {
             writeln!(out, "{}", json!({ "before": null, "after": null }))?;
         } else {
@@ -62,7 +61,7 @@ pub async fn reload(
         .ok()
         .and_then(Result::ok)
         .flatten();
-    systemctl(&["restart", SERVICE])?;
+    Manager::restart()?;
     let after = client
         .service_version()
         .await
