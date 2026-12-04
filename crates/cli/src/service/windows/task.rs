@@ -6,8 +6,8 @@ use std::io;
 use std::marker::PhantomData;
 
 use windows::Win32::Foundation::{
-    ERROR_DIR_NOT_EMPTY, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, RPC_E_CHANGED_MODE,
-    VARIANT_BOOL,
+    ERROR_ACCESS_DENIED, ERROR_DIR_NOT_EMPTY, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+    RPC_E_CHANGED_MODE, VARIANT_BOOL,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -94,8 +94,14 @@ impl Scheduler {
         {
             // SAFETY: the folder is a live object of this thread.
             match unsafe { self.folder.DeleteFolder(&BSTR::from(folder), 0) } {
-                // Another user's task, in a folder shared by every user.
-                Err(e) if e.code() != ERROR_DIR_NOT_EMPTY.to_hresult() && !not_found(&e) => {
+                // The folder is shared by every user: it still holds another
+                // user's task, or another user created it, and only its
+                // creator may delete it.
+                Err(e)
+                    if e.code() != ERROR_DIR_NOT_EMPTY.to_hresult()
+                        && e.code() != ERROR_ACCESS_DENIED.to_hresult()
+                        && !not_found(&e) =>
+                {
                     return Err(error(e));
                 }
                 _ => {}
