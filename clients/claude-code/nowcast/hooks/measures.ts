@@ -27,6 +27,7 @@
 import type { EngineInterface, On } from 'claude-code'
 import { input } from './client'
 import { subscribeFor } from './subscriptions'
+import { tail, transcripts as readTranscripts, transcriptsDir } from './system'
 import { checkWorktrees, worktrees } from './worktrees'
 
 type $ = EngineInterface
@@ -360,33 +361,14 @@ async function detail($: $, m: Measured): Promise<Record<string, unknown>> {
   return out
 }
 
-/** Where Claude Code keeps the transcripts, one directory per project. */
-async function projects($: $): Promise<string | undefined> {
-  const config = await $.env.get('CLAUDE_CONFIG_DIR')
-  if (config?.startsWith('/')) return `${config}/projects`
-  const home = await $.env.get('HOME')
-  return home?.startsWith('/') ? `${home}/.claude/projects` : undefined
-}
-
-/** Runs `sh -c script` with arguments, and returns its standard output. */
-async function shell($: $, script: string, args: string[]): Promise<string> {
-  let out = ''
-  const child = $.process.spawn({ argv: ['sh', '-c', script, 'sh', ...args] })
-  for await (const { stream, text } of child) {
-    if (stream === 'stdout') out += text
-  }
-  return out
-}
-
 /**
  * The session's transcript, then the `SUBAGENTS` line, then its subagents';
  * undefined when the transcripts' directory is not known.
  */
 async function transcripts($: $, id: string): Promise<string | undefined> {
-  const dir = await projects($)
+  const dir = await transcriptsDir($)
   if (dir === undefined) return undefined
-  const script = 'cat "$1"/*/"$2".jsonl 2>/dev/null; printf \'\\n%s\\n\' "$3"; cat "$1"/*/"$2"/subagents/*.jsonl 2>/dev/null'
-  return shell($, script, [dir, id, SUBAGENTS])
+  return readTranscripts($, dir, id, SUBAGENTS)
 }
 
 /**
@@ -411,9 +393,9 @@ export function sumUsage(text: string): Tokens | undefined {
 
 /** The lifetime of the main thread's cache, from its last response that wrote to it. */
 async function cacheTtl($: $, id: string): Promise<'5m' | '1h' | undefined> {
-  const dir = await projects($)
+  const dir = await transcriptsDir($)
   if (dir === undefined) return undefined
-  const text = await shell($, 'tail -c "$3" "$1"/*/"$2".jsonl 2>/dev/null', [dir, id, String(TAIL_BYTES)])
+  const text = await tail($, dir, id, TAIL_BYTES)
   return lastTtl(text)
 }
 

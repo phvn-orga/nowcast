@@ -17,7 +17,7 @@ impl Programs for SystemPrograms {
             let candidate = dir.join(entry).join(program);
             match std::fs::metadata(&candidate) {
                 Ok(meta) if meta.is_file() && meta.permissions().mode() & 0o111 != 0 => {
-                    return Ok(Lookup::Found);
+                    return Ok(Lookup::Found(candidate));
                 }
                 Ok(meta) if meta.is_file() => {
                     first.get_or_insert(candidate);
@@ -57,7 +57,10 @@ mod tests {
             Lookup::NotExecutable(a.join("tool"))
         );
         file(&b.join("tool"), 0o755);
-        assert_eq!(find_program("tool", path, dir), Lookup::Found);
+        assert_eq!(
+            find_program("tool", path, dir),
+            Lookup::Found(b.join("tool"))
+        );
         assert_eq!(find_program("other", path, dir), Lookup::NotFound);
     }
 
@@ -67,7 +70,7 @@ mod tests {
         file(&root.path().join("tool"), 0o755);
         assert_eq!(
             find_program("tool", "/nonexistent:", root.path()),
-            Lookup::Found
+            Lookup::Found(root.path().join("tool"))
         );
         assert_eq!(
             find_program("tool", "/nonexistent", root.path()),
@@ -80,6 +83,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("bin")).unwrap();
         file(&root.path().join("bin/tool"), 0o755);
-        assert_eq!(find_program("tool", "bin", root.path()), Lookup::Found);
+        assert_eq!(
+            find_program("tool", "bin", root.path()),
+            Lookup::Found(root.path().join("bin/tool"))
+        );
     }
 }

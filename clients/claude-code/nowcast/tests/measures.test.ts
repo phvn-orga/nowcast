@@ -4,7 +4,7 @@
 import type { HttpResponse, On } from 'claude-code'
 import { type Engine, type Plugin, expect, test } from 'claude-code/testing'
 import { lastCachedAt, lastTtl, sumUsage } from '../hooks/measures'
-import { COMPOSER, type Request, START, type World, world } from './world'
+import { COMPOSER, ENV, type Request, START, type World, onLinux, onWindows, samePath, world } from './world'
 
 const FLOW = 'claude-code/session/session-1'
 const INPUT = `/v1/flows/${encodeURIComponent(FLOW)}/input`
@@ -213,7 +213,7 @@ test(
   },
 )
 
-test("a mod's fork does not wait for the transcripts' count", plugins, async ($, on) => {
+onLinux("a mod's fork does not wait for the transcripts' count", plugins, async ($, on) => {
   const w = world(on, { answer: service(true), env: { XDG_RUNTIME_DIR: '/run/user/1000', HOME: '/home/u' } })
   engine(on)
   await $.session.start(START)
@@ -310,7 +310,7 @@ test('without the brick, nothing is sent and the subscription is not asked again
   expect(inputs(w.requests)).toEqual([])
 })
 
-test("the tokens spent before the mod loaded come from the session's transcripts", async ($, on) => {
+onLinux("the tokens spent before the mod loaded come from the session's transcripts", async ($, on) => {
   const w = world(on, { answer: service(true), env: { XDG_RUNTIME_DIR: '/run/user/1000', HOME: '/home/u' } })
   engine(on)
   await $.session.start(START)
@@ -349,7 +349,7 @@ test("the cache's lifetime is the last one a response wrote with", () => {
   expect(lastTtl(wrote(0, 0))).toBe(undefined)
 })
 
-test("at entry, the cache's time and lifetime come from the main thread's last request that used it", async ($, on) => {
+onLinux("at entry, the cache's time and lifetime come from the main thread's last request that used it", async ($, on) => {
   const w = world(on, { answer: service(true), env: { XDG_RUNTIME_DIR: '/run/user/1000', HOME: '/home/u' } })
   engine(on)
   await $.session.start(START)
@@ -378,6 +378,44 @@ test("at entry, the cache's time and lifetime come from the main thread's last r
   expect(measures?.last_request_at).toBe('2026-11-26T10:04:30.000Z')
   expect(measures?.cache_ttl).toBe('1h')
   expect(measures?.context).toEqual({ window: 200000 })
+})
+
+onWindows("on Windows, the transcripts are read through the file system, under the user's profile", async ($, on) => {
+  const w = world(on, { answer: service(true), env: { ...ENV, USERPROFILE: 'C:\\Users\\u' } })
+  engine(on)
+  const projects = 'C:\\Users\\u\\.claude\\projects'
+  const row = (id: string, timestamp: string, usage: Record<string, unknown>, isSidechain = false) =>
+    JSON.stringify({ type: 'assistant', timestamp, isSidechain, message: { id, usage } })
+  const files: Record<string, string> = {
+    [`${projects}\\C--lab\\session-1.jsonl`]: `${[
+      row('a', '2026-11-26T10:00:00.000Z', { input_tokens: 1, cache_creation_input_tokens: 5, cache_creation: { ephemeral_1h_input_tokens: 5 } }),
+      JSON.stringify({ type: 'user', timestamp: '2026-11-26T10:04:30.000Z', message: { content: [] } }),
+      row('b', '2026-11-26T10:05:00.000Z', { input_tokens: 1, cache_read_input_tokens: 5 }),
+      row('c', '2026-11-26T10:06:00.000Z', { input_tokens: 1 }),
+    ].join('\n')}\n`,
+    // Another session's transcript, in another project.
+    [`${projects}\\C--other\\session-2.jsonl`]: `${row('x', '2026-11-26T11:00:00.000Z', { input_tokens: 100 })}\n`,
+    // A subagent's request does not refresh the main thread's cache.
+    [`${projects}\\C--lab\\session-1\\subagents\\agent-1.jsonl`]: `${row('d', '2026-11-26T10:09:00.000Z', { input_tokens: 1, cache_read_input_tokens: 5 }, true)}\n`,
+  }
+  const entry = (name: string, kind: 'file' | 'dir') => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })
+  on('fs.list', (_, e) => {
+    if (samePath(e.path, projects)) return { value: [entry('C--lab', 'dir'), entry('C--other', 'dir'), entry('notes.txt', 'file')] }
+    if (samePath(e.path, `${projects}\\C--lab\\session-1\\subagents`)) return { value: [entry('agent-1.jsonl', 'file')] }
+    throw new Error(`ENOENT: ${e.path}`)
+  })
+  on('fs.read', (_, e) => {
+    const text = Object.entries(files).find(([path]) => samePath(e.path, path))?.[1]
+    if (text === undefined) throw new Error(`ENOENT: ${e.path}`)
+    return { value: text }
+  })
+  await $.session.start(START)
+  const measures = await sent(w)
+
+  expect(w.children.some(c => c.argv[0] === 'sh')).toBe(false)
+  expect(measures?.tokens).toEqual({ input: 4, output: 0, cache_creation: 5, cache_read: 10 })
+  expect(measures?.last_request_at).toBe('2026-11-26T10:04:30.000Z')
+  expect(measures?.cache_ttl).toBe('1h')
 })
 
 test('the last request that used the cache went out when the row before its response was written', () => {

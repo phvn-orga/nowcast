@@ -20,6 +20,7 @@ import { enterMeasures, registerMeasures } from './measures'
 import { warnSetup } from './setup'
 import { Lines, type Status, parseLine } from './stream'
 import { flowChanged, moveTo, reconnected, restore, rewrite, subscribeFor, unsubscribeFor } from './subscriptions'
+import { noSocket, onPath as commandOnPath } from './system'
 import { checkWorktrees, closeWorktree, registerWorktrees } from './worktrees'
 
 const STREAM = { plugin: 'nowcast', key: 'stream' } as const
@@ -179,7 +180,7 @@ async function enter($: $, session: string): Promise<void> {
 async function declare($: $, session: string): Promise<void> {
   const socket = await socketPath($)
   if (socket === undefined) {
-    return setStream($, { session, error: 'neither NOWCAST_SOCKET nor an absolute XDG_RUNTIME_DIR is set' })
+    return setStream($, { session, error: noSocket($) })
   }
   try {
     const answer = await $.http.fetch('http://nowcast/v1/session', {
@@ -314,12 +315,8 @@ async function run(
  * it cannot start, the likely cause is that it is not installed, or not
  * where the session looks. Relative entries are skipped.
  */
-async function onPath($: $): Promise<boolean> {
-  const dirs = ((await $.env.get('PATH')) ?? '').split(':').filter(dir => dir.startsWith('/'))
-  for (const dir of dirs) {
-    if (await $.fs.exists(`${dir.replace(/\/+$/, '')}/${CLI}`).catch(() => false)) return true
-  }
-  return false
+function onPath($: $): Promise<boolean> {
+  return commandOnPath($, CLI)
 }
 
 async function onStatus($: $, status: Status): Promise<void> {

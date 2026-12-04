@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 /// What looking a program up found.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Lookup {
-    /// A candidate the system can run.
-    Found,
+    /// A candidate the system can run: the file found.
+    Found(PathBuf),
     /// No candidate can be run; the first one found.
     NotExecutable(PathBuf),
     /// No candidate at all.

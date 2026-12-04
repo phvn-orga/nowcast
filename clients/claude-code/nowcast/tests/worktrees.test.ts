@@ -4,7 +4,7 @@
 import type { On } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
 import type { NowcastWorktree, NowcastWriter } from '../types'
-import { START, type World, call, caller, world } from './world'
+import { START, type World, call, caller, onWindows, samePath, world } from './world'
 
 const REPO = '/lab/nowcast/.bare'
 const REMOTE = 'git@github.com:o/r.git'
@@ -555,6 +555,29 @@ test('a Bash call that only reads lists its worktree as read in; one that writes
   expect(await wrote()).toEqual({ [ROOT('main')]: true, [ROOT('feature')]: false })
 })
 
+onWindows('on Windows, a path on a drive, with either separator, finds the worktree git names', async ($, on) => {
+  // Git for Windows prints its paths with `/`; the session and the tools give them with `\`.
+  const git = (args: readonly string[], cwd: string | undefined) => {
+    const name = cwd?.replaceAll('\\', '/').match(/^C:\/lab\/nowcast\/([^/.][^/]*)/)?.[1]
+    if (name === undefined) return { exitCode: 128, stdout: '' }
+    if (args[0] === 'rev-parse' && args[1] === '--path-format=absolute') {
+      return { exitCode: 0, stdout: `C:/lab/nowcast/${name}\nC:/lab/nowcast/.bare\nC:/lab/nowcast/.bare/worktrees/${name}\n` }
+    }
+    return args[0] === 'symbolic-ref' ? { exitCode: 0, stdout: `${name}\n` } : { exitCode: 1, stdout: '' }
+  }
+  const w = world(on, { git, files: ['C:\\lab\\nowcast\\main', 'C:\\lab\\nowcast\\feature'] })
+  directory(on, 'C:\\lab\\nowcast\\main')
+  await $.session.start(START)
+  const wrote = async () => Object.fromEntries((await listed(w))?.map(it => [it.path, it.wrote]) ?? [])
+
+  await bash($, 'git status && cd C:/lab/nowcast/feature && ls')
+  expect(await wrote()).toEqual({ 'C:/lab/nowcast/main': false, 'C:/lab/nowcast/feature': false })
+  await edit($, 'C:\\lab\\nowcast\\feature\\src\\a.ts')
+  await bash($, 'touch b')
+  expect(await wrote()).toEqual({ 'C:/lab/nowcast/main': true, 'C:/lab/nowcast/feature': true })
+  expect((await listed(w))?.find(it => it.active)?.path).toBe('C:/lab/nowcast/main')
+})
+
 test('a write cut to a directory above the worktrees writes in each of them', async ($, on) => {
   const w = world(on, { git: repository(), files: [ROOT('main'), ROOT('feature')] })
   on('session.cwd', () => ({ value: '/tmp' }))
@@ -697,7 +720,7 @@ test('the cap may drop a worktree closed', withCaller, async ($, on) => {
 function disk(on: On): Record<string, string> {
   const files: Record<string, string> = {}
   on('fs.read', (_, e) => {
-    const text = files[e.path]
+    const text = Object.entries(files).find(([path]) => samePath(e.path, path))?.[1]
     if (text === undefined) throw new Error(`ENOENT: ${e.path}`)
     return { value: text }
   })

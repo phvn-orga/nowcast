@@ -4,9 +4,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import { NOT_ON_PATH } from '../hooks/register'
-import { START, update, world } from './world'
-
-const ENV = { XDG_RUNTIME_DIR: '/run/user/1000' }
+import { ENV, ON_WINDOWS, SOCKET, START, update, world } from './world'
 
 const RESUME = { id: 'session-1' }
 
@@ -42,7 +40,7 @@ test('a service absent at start is waited for', async ($, on) => {
   await $.session.start(START)
   await w.clock.settle()
   expect(w.stream()?.status).toBe('starting')
-  expect(w.stream()?.error).toBe('cannot reach the service at /run/user/1000/nowcast/nowcast.sock: nowcast: $.http.fetch: connect ENOENT')
+  expect(w.stream()?.error).toBe(`cannot reach the service at ${SOCKET}: nowcast: $.http.fetch: connect ENOENT`)
   expect(w.child().running).toBe(true)
 
   w.child().retrying('cannot reach the service: no such file')
@@ -105,8 +103,10 @@ test('a command not on PATH is reported as such, and tried again', async ($, on)
 })
 
 test('a command on PATH that cannot start keeps its error', async ($, on) => {
-  const env = { ...ENV, PATH: '/usr/bin:/home/u/.local/bin' }
-  const w = world(on, { spawnFails: true, env, files: ['/home/u/.local/bin/nowcast'] })
+  // On Windows, an entry may end with its separator, and the command is an `.exe`.
+  const env = { ...ENV, PATH: ON_WINDOWS ? 'C:\\Windows;C:\\Users\\u\\.local\\bin\\' : '/usr/bin:/home/u/.local/bin' }
+  const file = ON_WINDOWS ? 'C:\\Users\\u\\.local\\bin\\nowcast.exe' : '/home/u/.local/bin/nowcast'
+  const w = world(on, { spawnFails: true, env, files: [file] })
   await $.session.start(START)
   await w.clock.settle()
 

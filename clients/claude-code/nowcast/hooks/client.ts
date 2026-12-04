@@ -5,6 +5,7 @@
 // subscriptions themselves are kept by `subscriptions.ts`.
 
 import type { EngineInterface } from 'claude-code'
+import { defaultSocket, noSocket } from './system'
 import { OLDEST_SERVICE, isOlder, isVersion, printedVersion } from './version'
 import type {
   Nowcast,
@@ -192,7 +193,7 @@ async function request($: $, method: string, path: string, body?: unknown): Prom
 async function send($: $, method: string, path: string, body: unknown): Promise<Answer | NowcastFailure> {
   const socket = await socketPath($)
   if (socket === undefined) {
-    return { ok: false, status: null, code: 'no_socket', message: NO_SOCKET }
+    return { ok: false, status: null, code: 'no_socket', message: noSocket($) }
   }
   try {
     const answer = await $.http.fetch(`http://nowcast${path}`, {
@@ -244,14 +245,11 @@ function failure(answer: Answer): NowcastFailure {
   }
 }
 
-const NO_SOCKET = 'neither NOWCAST_SOCKET nor an absolute XDG_RUNTIME_DIR is set'
-
 /** Where the service listens, as the `nowcast` command finds it. */
 export async function socketPath($: $): Promise<string | undefined> {
   const explicit = await $.env.get('NOWCAST_SOCKET')
   if (explicit) return explicit
-  const runtime = await $.env.get('XDG_RUNTIME_DIR')
-  return runtime?.startsWith('/') ? `${runtime}/nowcast/nowcast.sock` : undefined
+  return defaultSocket($)
 }
 
 function isEvent(value: unknown): value is NowcastEvent {
