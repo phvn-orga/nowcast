@@ -438,11 +438,7 @@ mod tests {
         let held = Process::open(child.id()).unwrap().hold();
         assert!(!Process::has_exited(&held));
         // A waiter given up before the exit cancels its wait cleanly.
-        assert!(
-            timeout(GRACE, Process::wait_for_exit(&held))
-                .await
-                .is_err()
-        );
+        assert!(timeout(GRACE, Process::wait_for_exit(&held)).await.is_err());
         child.kill().unwrap();
         timeout(PATIENCE, Process::wait_for_exit(&held))
             .await

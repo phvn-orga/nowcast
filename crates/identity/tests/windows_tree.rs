@@ -119,7 +119,10 @@ async fn the_launcher_anchors_and_its_death_is_signalled() {
     let mut tree = Tree::spawn(r"User\.local\bin\Claude.EXE");
     let identity = PeerIdentity::fixed(vec![claude_code()]);
     let anchor = identity.identify(tree.stream.as_socket()).unwrap();
-    assert_eq!(anchor.kind.map(|k| k.to_string()), Some("claude-code".into()));
+    assert_eq!(
+        anchor.kind.map(|k| k.to_string()),
+        Some("claude-code".into())
+    );
     assert_eq!(anchor.process.pid, tree.launcher.id());
     assert_eq!(identity.pid(anchor.id), Some(tree.launcher.id()));
 
