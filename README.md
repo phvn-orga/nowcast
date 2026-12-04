@@ -47,9 +47,9 @@ flowchart LR
 
 ## Install
 
-Requires **Linux 6.5 or later** (the service identifies its peers with `SO_PEERPIDFD`) and systemd for the on-demand start.
+On Linux, requires **Linux 6.5 or later** (the service identifies its peers with `SO_PEERPIDFD`) and systemd for the on-demand start. One binary, `nowcast`, holds both the command-line client and the service (`nowcast daemon`).
 
-One binary, `nowcast`, holds both the command-line client and the service (`nowcast daemon`).
+On Windows, see [Windows (x86_64)](#windows-x86_64).
 
 ### Homebrew (x86_64 Linux)
 
@@ -64,6 +64,16 @@ nowcast setup
 > [!NOTE]
 > The full name `phvn-orga/nowcast/nowcast` trusts this formula alone, which Homebrew 6 and later require for a tap outside Homebrew's own.
 
+### Windows (x86_64)
+
+Each release holds `nowcast-v<version>-x86_64-pc-windows-msvc.zip` and its `.sha256`. Extract `nowcast.exe` and `nowcastd.exe` side by side, into a directory on your `PATH`, then:
+
+```powershell
+nowcast setup
+```
+
+`nowcast setup` registers the scheduled task `nowcast`, which runs `nowcastd.exe`, the service without a console, and offers the native bricks to enable. It needs no administrator rights. Windows does not start the service by itself: a client that finds it stopped runs the task, then connects.
+
 ### From source
 
 ```sh
@@ -75,7 +85,17 @@ cargo install --root ~/.local --path crates/cli
 
 After an upgrade, `nowcast status` tells whether the units changed and `nowcast setup` must run again. The running service keeps its old version until `nowcast reload` restarts it on the installed binary.
 
-To uninstall, run `nowcast setup --remove` first: it stops the service and removes its units. Then `brew uninstall nowcast`.
+On Windows, the service stops before its executables are replaced, Windows refusing to overwrite a program that runs:
+
+```powershell
+nowcast setup --remove   # asks the service to stop over its socket, then removes its task
+# replace nowcast.exe and nowcastd.exe with the new ones
+nowcast setup            # registers the task again; the bricks stay enabled
+```
+
+Without its task, no client starts the old service meanwhile; once it is back, the next client starts the new one. A Claude Code session keeps `nowcast.exe` running (`nowcast watch`): rename the old one aside first, which Windows allows for a running program, or close the sessions.
+
+To uninstall, run `nowcast setup --remove` first: it stops the service and removes its units. Then `brew uninstall nowcast`, or on Windows delete the two executables.
 
 ## Quick start
 
