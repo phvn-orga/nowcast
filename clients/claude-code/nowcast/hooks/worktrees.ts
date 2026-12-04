@@ -39,6 +39,7 @@ import type { NowcastDone, NowcastFailure, NowcastWorktree, NowcastWriter } from
 import { branchMoves, commandDirs, isUrl } from './actions'
 import { followForge } from './branches'
 import { write } from './flows'
+import { gitConfigFiles, home as homeOf, paths } from './system'
 import { commandWrites } from './writes'
 
 type $ = EngineInterface
@@ -111,10 +112,8 @@ export function registerWorktrees(on: On): void {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     // Read before the command runs: a `cd` in it moves the session. Inside
     // the hook, a subagent's own directory.
-    const [cwd, home] = await Promise.all([
-      $.session.cwd().catch(() => undefined),
-      $.env.get('HOME').catch(() => undefined),
-    ])
+    const [dir, home] = await Promise.all([$.session.cwd().catch(() => undefined), homeOf($)])
+    const cwd = dir === undefined ? undefined : paths($).normalize(dir)
     const result = await next(e)
     // A command denied never ran. One that failed ran all the same, and may
     // have switched before it did, or written before it failed.
@@ -147,8 +146,10 @@ export function checkWorktrees($: $): void {
  * the kind of loop `agentId` names; the call's result unchanged.
  */
 function marked<R extends { deny?: string; isError?: true }>($: $, file: string, agentId: string | undefined, result: R): R {
-  if (result.deny === undefined && result.isError !== true && file.startsWith('/')) {
-    record($, [file.slice(0, file.lastIndexOf('/')) || '/'], writerOf(agentId), EVERYWHERE)
+  const sys = paths($)
+  const path = sys.normalize(file)
+  if (result.deny === undefined && result.isError !== true && sys.isAbsolute(path)) {
+    record($, [sys.parent(path)], writerOf(agentId), EVERYWHERE)
   }
   return result
 }
@@ -192,7 +193,7 @@ function record($: $, dirs: string[], writer: NowcastWriter, wrote: Wrote): void
     .then(async () => {
       const [now, session] = await asked
       for (const dir of dirs) {
-        const place = dir.startsWith('/') ? await livePlaceOf($, dir) : null
+        const place = paths($).isAbsolute(dir) ? await livePlaceOf($, dir) : null
         if (place !== null) await worked($, place, new Date(now).toISOString(), session, writer, wrote(place.root), false)
       }
     })
@@ -481,15 +482,9 @@ async function stampOf($: $, place: Found, files: string[]): Promise<string | un
  * meets the condition changes a file already listed.
  */
 async function configFiles($: $, place: Found): Promise<string[]> {
-  const [home, xdg] = await Promise.all([
-    $.env.get('HOME').catch(() => undefined),
-    $.env.get('XDG_CONFIG_HOME').catch(() => undefined),
-  ])
-  const files = new Set([`${place.repo}/config`, `${place.gitDir}/config.worktree`, '/etc/gitconfig'])
-  if (home !== undefined) files.add(`${home}/.gitconfig`)
-  // Git takes an empty `XDG_CONFIG_HOME` as unset.
-  const config = xdg !== undefined && xdg !== '' ? xdg : home === undefined ? undefined : `${home}/.config`
-  if (config !== undefined) files.add(`${config}/git/config`)
+  const sys = paths($)
+  const home = await homeOf($)
+  const files = new Set([`${place.repo}/config`, `${place.gitDir}/config.worktree`, ...(await gitConfigFiles($, home))])
   const answer = await $.process
     .run(['git', 'config', '--list', '--show-origin', '-z'], { cwd: place.root, timeoutMs: GIT_TIMEOUT_MS })
     .catch(() => undefined)
@@ -498,17 +493,18 @@ async function configFiles($: $, place: Found): Promise<string[]> {
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const origin = fields[i] as string
     if (!origin.startsWith('file:')) continue
-    const file = origin.startsWith('file:/') ? origin.slice(5) : `${place.root}/${origin.slice(5)}`
+    const named = sys.normalize(origin.slice(5))
+    const file = sys.isAbsolute(named) ? named : `${place.root}/${named}`
     files.add(file)
     const entry = fields[i + 1] as string
     const cut = entry.indexOf('\n')
     if (cut < 0 || !/^include(if\..*)?\.path$/i.test(entry.slice(0, cut))) continue
-    const path = entry.slice(cut + 1)
+    const path = sys.normalize(entry.slice(cut + 1))
     const target = path.startsWith('~/')
       ? home === undefined
         ? undefined
         : `${home}${path.slice(1)}`
-      : path.startsWith('/')
+      : sys.isAbsolute(path)
         ? path
         : `${file.slice(0, file.lastIndexOf('/'))}/${path}`
     if (target !== undefined) files.add(target)
@@ -555,8 +551,11 @@ async function placeOf($: $, dir: string): Promise<Place> {
   ])
   const [root, repo, gitDir] = out?.split('\n') ?? []
   // A git before 2.31 echoes `--path-format=absolute` it does not know.
+  const { isAbsolute } = paths($)
   const place =
-    root?.startsWith('/') && repo?.startsWith('/') && gitDir?.startsWith('/') ? { root, repo, gitDir } : null
+    root !== undefined && repo !== undefined && gitDir !== undefined && isAbsolute(root) && isAbsolute(repo) && isAbsolute(gitDir)
+      ? { root, repo, gitDir }
+      : null
   // A directory outside git is asked again: a `git init` there makes it a worktree.
   if (place !== null) places.set(dir, place)
   return place

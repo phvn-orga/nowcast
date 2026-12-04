@@ -307,20 +307,32 @@ export function basename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
-/** `path` from `base`, normalised; undefined when the shell would expand it or `base` is not known. */
+/**
+ * `path` from `base`, normalised; undefined when the shell would expand it or
+ * `base` is not known. A `base` on a drive (`C:/x`, as on Windows) keeps it
+ * for a relative `path`, and a `path` on a drive is then absolute as well.
+ */
 export function resolveDir(base: string | undefined, path: string | undefined): string | undefined {
   if (path === undefined || path === '' || path === '-' || path.startsWith('~') || /[$`*?]/.test(path)) {
     return undefined
   }
   if (!path.startsWith('/') && base === undefined) return undefined
+  const drive = base?.match(DRIVE)?.[0]
+  const own = drive === undefined ? undefined : path.match(DRIVE)?.[0]
+  const from = own ?? (path.startsWith('/') ? '' : (drive ?? ''))
+  const full =
+    own !== undefined ? path.slice(own.length) : path.startsWith('/') ? path : `${base?.slice(from.length)}/${path}`
   const parts: string[] = []
-  for (const part of (path.startsWith('/') ? path : `${base}/${path}`).split('/')) {
+  for (const part of full.split('/')) {
     if (part === '' || part === '.') continue
     if (part === '..') parts.pop()
     else parts.push(part)
   }
-  return `/${parts.join('/')}`
+  return `${from}/${parts.join('/')}`
 }
+
+/** The drive a path starts on, before the `/` of its root. */
+const DRIVE = /^[A-Za-z]:(?=\/)/
 
 /**
  * The forge actions of a successful shell command run in `cwd`, `output`

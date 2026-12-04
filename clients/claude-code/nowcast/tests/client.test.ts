@@ -4,7 +4,7 @@
 
 import type { HttpResponse } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { type Request, SOCKET, call, caller, update, world } from './world'
+import { NO_SOCKET, type Request, SOCKET, call, caller, update, world } from './world'
 
 const FLOW = 'forge/github.com/org/repo#main'
 const ENCODED = 'forge%2Fgithub.com%2Forg%2Frepo%23main'
@@ -100,7 +100,7 @@ test('without a socket path, nothing is sent', plugins, async ($, on) => {
     ok: false,
     status: null,
     code: 'no_socket',
-    message: 'neither NOWCAST_SOCKET nor an absolute XDG_RUNTIME_DIR is set',
+    message: NO_SOCKET,
   })
   expect(w.requests).toEqual([])
 })
