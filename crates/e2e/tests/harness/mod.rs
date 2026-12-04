@@ -17,6 +17,9 @@
 #![allow(dead_code)]
 
 // The running system's side of the harness, chosen here once.
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("nowcast supports Linux and Windows");
+#[cfg(any(target_os = "linux", windows))]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod sys;

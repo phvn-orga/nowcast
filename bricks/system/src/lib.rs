@@ -26,6 +26,9 @@ mod sample;
 mod sources;
 mod state;
 // The system's sources, chosen here once (see `nowcast_platform`).
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("nowcast supports Linux and Windows");
+#[cfg(any(target_os = "linux", windows))]
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 #[cfg_attr(windows, path = "windows/mod.rs")]
 mod sys;

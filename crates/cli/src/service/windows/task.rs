@@ -1,11 +1,14 @@
 //! The user's scheduled tasks, through the Task Scheduler's COM interface:
-//! registering, reading, running, ending and deleting one, in the root
-//! folder, without administrator rights.
+//! registering, reading, running, ending and deleting one, by its path from
+//! the root folder (`\folder\name`), without administrator rights.
 
 use std::io;
 use std::marker::PhantomData;
 
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, RPC_E_CHANGED_MODE, VARIANT_BOOL};
+use windows::Win32::Foundation::{
+    ERROR_DIR_NOT_EMPTY, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, RPC_E_CHANGED_MODE,
+    VARIANT_BOOL,
+};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
@@ -46,24 +49,25 @@ impl Scheduler {
         }
     }
 
-    /// The task `name`, `None` when there is none.
-    pub fn task(&self, name: &str) -> io::Result<Option<Task<'_>>> {
+    /// The task at `path`, `None` when there is none, or no folder of it.
+    pub fn task(&self, path: &str) -> io::Result<Option<Task<'_>>> {
         // SAFETY: the folder is a live object of this thread.
-        match unsafe { self.folder.GetTask(&BSTR::from(name)) } {
+        match unsafe { self.folder.GetTask(&BSTR::from(path)) } {
             Ok(task) => Ok(Some(Task(task, PhantomData))),
-            Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(None),
+            Err(e) if not_found(&e) => Ok(None),
             Err(e) => Err(error(e)),
         }
     }
 
-    /// Registers `xml` as the task `name`, replacing any task of that
-    /// name, to run as the user, only while the user is logged on.
-    pub fn register(&self, name: &str, xml: &str) -> io::Result<()> {
+    /// Registers `xml` as the task at `path`, replacing any task there and
+    /// creating its folder if missing, to run as the user, only while the
+    /// user is logged on.
+    pub fn register(&self, path: &str, xml: &str) -> io::Result<()> {
         let none = VARIANT::default();
         // SAFETY: the folder is a live object of this thread.
         unsafe {
             self.folder.RegisterTask(
-                &BSTR::from(name),
+                &BSTR::from(path),
                 &BSTR::from(xml),
                 TASK_CREATE_OR_UPDATE.0,
                 &none,
@@ -76,15 +80,35 @@ impl Scheduler {
         .map_err(error)
     }
 
-    /// Deletes the task `name`; `false` when there was none.
-    pub fn delete(&self, name: &str) -> io::Result<bool> {
+    /// Deletes the task at `path`, then its folder when no other task is
+    /// left in it; `false` when there was no task.
+    pub fn delete(&self, path: &str) -> io::Result<bool> {
         // SAFETY: the folder is a live object of this thread.
-        match unsafe { self.folder.DeleteTask(&BSTR::from(name), 0) } {
-            Ok(()) => Ok(true),
-            Err(e) if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() => Ok(false),
-            Err(e) => Err(error(e)),
+        let deleted = match unsafe { self.folder.DeleteTask(&BSTR::from(path), 0) } {
+            Ok(()) => true,
+            Err(e) if not_found(&e) => false,
+            Err(e) => return Err(error(e)),
+        };
+        if let Some((folder, _)) = path.rsplit_once('\\')
+            && !folder.is_empty()
+        {
+            // SAFETY: the folder is a live object of this thread.
+            match unsafe { self.folder.DeleteFolder(&BSTR::from(folder), 0) } {
+                // Another user's task, in a folder shared by every user.
+                Err(e) if e.code() != ERROR_DIR_NOT_EMPTY.to_hresult() && !not_found(&e) => {
+                    return Err(error(e));
+                }
+                _ => {}
+            }
         }
+        Ok(deleted)
     }
+}
+
+/// Whether `error` says that a task or folder does not exist.
+fn not_found(error: &windows::core::Error) -> bool {
+    error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
+        || error.code() == ERROR_PATH_NOT_FOUND.to_hresult()
 }
 
 /// A registered task, alive as long as the [`Scheduler`] it came from.
@@ -216,12 +240,19 @@ mod tests {
         nowcast_daemon::TASK.replace("@NOWCASTD@", command)
     }
 
-    /// A task name of this test run, deleted when dropped.
+    /// A task path of this test run, in a folder of its own beside nowcast's,
+    /// as `\nowcast\<SID>` is: the task and its folder are deleted when
+    /// dropped.
     struct TestTask(String);
 
     impl TestTask {
         fn new(what: &str) -> Self {
-            Self(format!("nowcast-test-{what}-{}", std::process::id()))
+            Self::in_folder_of(what, "nowcast-test-task")
+        }
+
+        /// The task `name`, in the folder of the test `what`.
+        fn in_folder_of(what: &str, name: &str) -> Self {
+            Self(format!(r"{}\{name}", folder(what)))
         }
     }
 
@@ -233,13 +264,26 @@ mod tests {
         }
     }
 
+    /// The folder of the test `what`.
+    fn folder(what: &str) -> String {
+        format!(r"\nowcast-test-{what}-{}", std::process::id())
+    }
+
+    /// Whether the folder at `path` exists.
+    fn folder_exists(scheduler: &Scheduler, path: &str) -> bool {
+        // SAFETY: the service is a live object of this thread.
+        unsafe { scheduler._service.GetFolder(&BSTR::from(path)) }.is_ok()
+    }
+
     #[test]
-    fn a_task_is_registered_read_run_and_deleted() {
+    fn a_task_is_registered_read_run_and_deleted_with_its_folder() {
         let scheduler = Scheduler::connect().unwrap();
         let name = TestTask::new("lifecycle");
+        // Its folder is missing too.
         assert!(scheduler.task(&name.0).unwrap().is_none());
 
         scheduler.register(&name.0, &xml(HARMLESS)).unwrap();
+        assert!(folder_exists(&scheduler, &folder("lifecycle")));
         let task = scheduler
             .task(&name.0)
             .unwrap()
@@ -252,7 +296,24 @@ mod tests {
 
         assert!(scheduler.delete(&name.0).unwrap());
         assert!(scheduler.task(&name.0).unwrap().is_none());
+        assert!(!folder_exists(&scheduler, &folder("lifecycle")));
         assert!(!scheduler.delete(&name.0).unwrap());
+    }
+
+    #[test]
+    fn a_folder_holding_another_task_is_kept() {
+        let scheduler = Scheduler::connect().unwrap();
+        let mine = TestTask::in_folder_of("shared", "nowcast-test-mine");
+        let other = TestTask::in_folder_of("shared", "nowcast-test-other");
+        scheduler.register(&mine.0, &xml(HARMLESS)).unwrap();
+        scheduler.register(&other.0, &xml(HARMLESS)).unwrap();
+
+        assert!(scheduler.delete(&mine.0).unwrap());
+        assert!(folder_exists(&scheduler, &folder("shared")));
+        assert!(scheduler.task(&other.0).unwrap().is_some());
+
+        assert!(scheduler.delete(&other.0).unwrap());
+        assert!(!folder_exists(&scheduler, &folder("shared")));
     }
 
     #[test]

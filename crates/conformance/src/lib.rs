@@ -44,6 +44,9 @@ pub mod sessions;
 pub mod supervisor;
 
 // The running system's process, chosen here once (see `nowcast_platform`).
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("nowcast supports Linux and Windows");
+#[cfg(any(target_os = "linux", windows))]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod sys;

@@ -56,9 +56,10 @@ pub fn setup(
     if !ask && wanted.is_empty() {
         log::info("No brick enabled by this run: name them, or run setup in a terminal to choose")?;
     }
-    cliclack::outro(
-        "The service starts on the first connection: `nowcast status` tells what runs",
-    )?;
+    cliclack::outro(format!(
+        "The service starts on the first connection, through {}: `nowcast status` tells what runs",
+        Manager::NAME
+    ))?;
     Ok(())
 }
 

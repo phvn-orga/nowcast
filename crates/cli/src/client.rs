@@ -26,6 +26,8 @@ use crate::sse::{SseEvent, SseParser};
 /// How long a request may wait for its whole answer, or a stream for its
 /// headers. A healthy service answers well within it: the slowest call,
 /// a subscription, waits at most 5 s for its brick (contract section 4).
+/// A start by the service manager comes before it, with its own time (see
+/// [`Client::starting`]).
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Client {
@@ -50,7 +52,9 @@ impl Client {
     /// With `starts`, a request that finds nothing listening on the socket
     /// has the service manager start the service, and is sent once it
     /// answers, where the service manager does not start it on the
-    /// connection itself (on Windows). For the service's own socket only.
+    /// connection itself (on Windows). The start has its own time, and the
+    /// request its whole answer timeout after it. For the service's own
+    /// socket only.
     pub fn starting(self, starts: bool) -> Self {
         Self { starts, ..self }
     }
@@ -143,22 +147,30 @@ impl Client {
         reply.expect(StatusCode::OK)?.json().map(Some)
     }
 
+    /// Connects to the socket, having the service manager start the service
+    /// first when it should (see [`Client::starting`]). A local connection
+    /// is made or refused at once: only the start takes time, its own.
+    async fn connect(&self) -> Result<SystemConnection, CliError> {
+        match SystemConnection::connect(&self.socket).await {
+            Ok(stream) => Ok(stream),
+            Err(e) if self.starts && is_stopped(&e) && Manager::start(&self.socket).await? => {
+                SystemConnection::connect(&self.socket)
+                    .await
+                    .map_err(|e| self.unreachable(e))
+            }
+            Err(e) => Err(self.unreachable(e)),
+        }
+    }
+
+    /// Sends a request on `stream`, a connection [`Client::connect`] made.
     async fn send(
         &self,
+        stream: SystemConnection,
         method: Method,
         path: &str,
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Result<Response<Incoming>, CliError> {
-        let stream = match SystemConnection::connect(&self.socket).await {
-            Ok(stream) => stream,
-            Err(e) if self.starts && is_stopped(&e) && Manager::start(&self.socket).await? => {
-                SystemConnection::connect(&self.socket)
-                    .await
-                    .map_err(|e| self.unreachable(e))?
-            }
-            Err(e) => return Err(self.unreachable(e)),
-        };
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(|e| self.unreachable(e))?;
@@ -196,8 +208,9 @@ impl Client {
         path: &str,
         body: Option<Value>,
     ) -> Result<Reply, CliError> {
+        let stream = self.connect().await?;
         self.within(async {
-            let response = self.send(method, path, body, &[]).await?;
+            let response = self.send(stream, method, path, body, &[]).await?;
             let status = response.status();
             let body = response
                 .into_body()
@@ -359,9 +372,10 @@ impl Client {
     ) -> Result<EventStream, CliError> {
         // Only the headers and an error body are bounded: an open stream
         // may stay quiet for as long as no flow publishes.
+        let stream = self.connect().await?;
         let response = self
             .within(async {
-                let response = self.send(Method::GET, path, None, headers).await?;
+                let response = self.send(stream, Method::GET, path, None, headers).await?;
                 if response.status() == StatusCode::OK {
                     return Ok(response);
                 }

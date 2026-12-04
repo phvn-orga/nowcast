@@ -454,7 +454,7 @@ fn user_only_sddl() -> io::Result<String> {
 }
 
 /// The SID of the user running the process, as a string.
-fn user_sid() -> io::Result<String> {
+pub fn user_sid() -> io::Result<String> {
     token_sid(TokenUser)
 }
 

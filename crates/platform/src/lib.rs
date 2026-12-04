@@ -8,10 +8,17 @@
 //! A crate chooses the module once, on its declaration, and nowhere else:
 //!
 //! ```text
+//! #[cfg(not(any(target_os = "linux", windows)))]
+//! compile_error!("nowcast supports Linux and Windows");
+//! #[cfg(any(target_os = "linux", windows))]
 //! #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 //! #[cfg_attr(windows, path = "windows/mod.rs")]
 //! mod sys;
 //! ```
+//!
+//! Any other system (macOS, a BSD) fails to compile with that message; the
+//! `cfg` on the module keeps the compiler from reporting first a missing
+//! `sys.rs`.
 //!
 //! The rest of the crate names only `sys` and the shared interface, with no
 //! `cfg` of its own: a difference between the systems goes through the
@@ -27,6 +34,9 @@ mod dirs;
 mod programs;
 mod transport;
 
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("nowcast supports Linux and Windows");
+#[cfg(any(target_os = "linux", windows))]
 #[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
 #[cfg_attr(windows, path = "windows/mod.rs")]
 mod sys;
@@ -35,8 +45,9 @@ pub use dirs::Dirs;
 pub use programs::{Lookup, Programs};
 /// The running system's implementations: [`SystemDirs`], [`SystemPrograms`],
 /// [`SystemListener`], [`SystemConnection`], [`ServiceSocket`] and
-/// [`BoundFile`] on every system, and on Linux the `xdg` module, the rules
-/// its directories follow.
+/// [`BoundFile`] on every system; on Linux the `xdg` module, the rules its
+/// directories follow, and on Windows `user_sid`, the SID of the user
+/// running the process.
 pub use sys::*;
 pub use transport::{Connection, Listener};
 
