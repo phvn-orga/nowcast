@@ -523,7 +523,17 @@ mod tests {
             )
         };
         assert_eq!(status, ERROR_SUCCESS);
-        let descriptor = Descriptor(descriptor);
+        sddl_of(&Descriptor(descriptor))
+    }
+
+    /// `sddl` as the system writes it back, which names well-known SIDs by
+    /// their alias (the built-in Administrator's SID is `LA`).
+    fn canonical(sddl: &str) -> String {
+        sddl_of(&Descriptor::from_sddl(sddl).unwrap())
+    }
+
+    /// The access list of `descriptor`, in SDDL.
+    fn sddl_of(descriptor: &Descriptor) -> String {
         let mut text = ptr::null_mut();
         // SAFETY: the descriptor is valid, `text` is valid for writes.
         let ok = unsafe {
@@ -650,9 +660,9 @@ mod tests {
         let socket = ServiceSocket::bind(&path).unwrap();
         let sid = user_sid().unwrap();
         // Protected (`P`), the user's entry alone, passed on (`OICI`).
-        let private = format!("D:PAI(A;OICI;FA;;;{sid})");
+        let private = canonical(&format!("D:PAI(A;OICI;FA;;;{sid})"));
         // The user's entry alone, inherited (`ID`).
-        let inherited = format!("D:AI(A;ID;FA;;;{sid})");
+        let inherited = canonical(&format!("D:AI(A;ID;FA;;;{sid})"));
         assert_eq!(dacl_of(path.parent().unwrap()), private);
         assert_eq!(dacl_of(&path), inherited);
         assert!(inspect(&path).unwrap().socket);
