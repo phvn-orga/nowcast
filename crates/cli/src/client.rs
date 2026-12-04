@@ -475,6 +475,7 @@ mod tests {
     }
 
     /// A service that accepts connections and never answers.
+    #[cfg(unix)]
     fn stuck_service() -> (tempfile::TempDir, Client) {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("nowcast.sock");
@@ -494,6 +495,7 @@ mod tests {
         (dir, client)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_stuck_service_times_out() {
         let (_dir, client) = stuck_service();
@@ -508,6 +510,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_stream_that_never_opens_times_out() {
         let (_dir, client) = stuck_service();

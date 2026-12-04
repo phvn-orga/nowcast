@@ -1,5 +1,8 @@
 //! The contract's conformance suites for sections 1, 2 and 5.
 
+// The suites link bricks and follow the XDG directories, on Linux only so far.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 
 use nowcast_conformance::discovery::{Dirs, DiscoverySubject};

@@ -1,6 +1,9 @@
 //! `Server::serve_until_idle`: when the server counts as used, and the races
 //! around the end of the idle delay. The clock is real, so the delay is short.
 
+// The clients connect over a Unix socket.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};

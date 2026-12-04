@@ -1,5 +1,8 @@
 //! `nowcast input <flow>` against a fake service.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use common::{Anchoring, Fake, nowcast, run_with_stdin, stderr, stdout};

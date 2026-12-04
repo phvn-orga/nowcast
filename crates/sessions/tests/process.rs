@@ -6,6 +6,9 @@
 //! It is either its own anchor, or the child of a copy of `/bin/sh` placed
 //! where a test client kind matches it.
 
+// Real process trees, identified through Unix sockets and pidfds.
+#![cfg(unix)]
+
 use std::io::Read;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as StdUnixStream;

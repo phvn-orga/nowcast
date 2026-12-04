@@ -129,6 +129,7 @@ schema = "schemas/one.json"
         files: &[(DECLARATION, DECL), ("schemas/one.json", SCHEMA)],
     };
 
+    #[cfg(unix)]
     #[test]
     fn enabling_writes_the_files_and_links_the_declaration() {
         let root = tempfile::tempdir().unwrap();

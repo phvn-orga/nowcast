@@ -1,5 +1,8 @@
 //! Following the directories, beyond the conformance suites.
 
+// The bricks directory holds symbolic links, made with the Unix API.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

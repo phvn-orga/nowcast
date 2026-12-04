@@ -1,5 +1,8 @@
 //! `nowcast subscribe <brick> <kind> [params]` against a fake service.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use common::{Anchoring, Fake, Probe, nowcast, run, stderr, stdout};

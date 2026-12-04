@@ -5,6 +5,9 @@
 //! the connecting process (see [`connector`]). The test accepts its
 //! connection and identifies it.
 
+// Real process trees, identified through Unix sockets and pidfds.
+#![cfg(unix)]
+
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::fd::AsFd;

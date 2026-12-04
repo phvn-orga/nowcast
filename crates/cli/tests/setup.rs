@@ -1,6 +1,9 @@
 //! `nowcast setup` and `nowcast setup --remove`, against a `systemctl` that
 //! records its calls, with no terminal to ask in.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use std::os::unix::fs::PermissionsExt;

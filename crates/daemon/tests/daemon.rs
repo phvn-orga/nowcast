@@ -1,6 +1,9 @@
 //! Runs the daemon as `nowcast daemon`: under socket activation, started by
 //! hand, and with the real test brick behind it.
 
+// Unix sockets, socket activation and signals: the service runs on Linux only so far.
+#![cfg(unix)]
+
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader, IoSlice, IoSliceMut, Read, Write};

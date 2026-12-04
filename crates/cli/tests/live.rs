@@ -1,6 +1,9 @@
 //! `nowcast live` against a fake service: what it refuses before taking the
 //! screen. The screen itself is tested on a test backend, in the binary.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use std::os::unix::fs::PermissionsExt;

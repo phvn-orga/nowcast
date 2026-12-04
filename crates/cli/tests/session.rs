@@ -1,6 +1,9 @@
 //! The session every command declares first, and where the tool finds the
 //! service.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use common::{Anchoring, Fake, bare, nowcast, run, stderr};

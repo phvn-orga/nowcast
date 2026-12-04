@@ -1,6 +1,9 @@
 //! The server against the fakes of every module: the client API conformance
 //! suite, then the cases the contract leaves to the server.
 
+// The clients connect over a Unix socket.
+#![cfg(unix)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
