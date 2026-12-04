@@ -14,8 +14,9 @@
 //! Each session measured is kept on disk under nowcast's state directory
 //! (see [`store`]), read back at start and dropped 30 days after its last measure.
 //!
-//! The token is read from `$HOME/.claude/.credentials.json` and never
-//! refreshed; the copy from `$HOME/.claude.json`. [`usage::API_VAR`] replaces
+//! The token is read from `.claude/.credentials.json` under the user's home
+//! (`HOME` on Linux, the profile on Windows) and never refreshed; the copy
+//! from `.claude.json` beside `.claude`. [`usage::API_VAR`] replaces
 //! the API's address, for tests.
 
 mod pacer;
@@ -339,4 +340,28 @@ fn watch(
         .inspect_err(|e| log(format_args!("cannot follow {}: {e}", dir.display())))
         .ok()?;
     Some(watcher)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_replaced_token_is_followed() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path());
+        std::fs::create_dir_all(paths.credentials.parent().unwrap()).unwrap();
+        let (changed_tx, mut changed) = unbounded_channel();
+        let _watcher = watch(&paths, changed_tx).expect("the directory is followed");
+        // As Claude Code refreshes it: a new file renamed over the old one.
+        let partial = paths.credentials.with_extension("json.partial");
+        std::fs::write(&partial, "{}").unwrap();
+        std::fs::rename(&partial, &paths.credentials).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), changed.recv())
+            .await
+            .expect("the change is seen")
+            .unwrap();
+    }
 }
