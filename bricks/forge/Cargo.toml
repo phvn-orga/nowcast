@@ -9,8 +9,8 @@ base64 = "0.23.1"
 cliclack = "0.5.7"
 jiff = { version = "0.2.39", default-features = false, features = ["std"] }
 nowcast-codec = { path = "../../crates/codec" }
+nowcast-platform = { path = "../../crates/platform" }
 nowcast-types = { path = "../../crates/types" }
-oo7 = "0.7.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["gzip", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
@@ -18,6 +18,9 @@ serde-saphyr = { version = "2.1.1", default-features = false, features = ["deser
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt", "io-std", "io-util", "macros", "sync", "time", "process"] }
 toml = "1.2.0"
+
+[target.'cfg(unix)'.dependencies]
+oo7 = "0.7.0"
 
 [dev-dependencies]
 tempfile = "3.27.0"

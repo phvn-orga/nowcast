@@ -2,16 +2,15 @@
 
 use std::fmt::Write as _;
 use std::io::Write;
-use std::process::Command;
 
 use console::Style;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::client::Client;
-use crate::commands::setup::{Units, units_state};
 use crate::display::{self, Health};
 use crate::error::CliError;
+use crate::service::{Manager, ServiceManager, Units};
 
 /// This tool's version: the installed binary's.
 const INSTALLED: &str = env!("CARGO_PKG_VERSION");
@@ -22,12 +21,12 @@ pub async fn status(
     json: bool,
     out: &mut impl Write,
 ) -> Result<(), CliError> {
-    let running = if ask_systemd && waits_for_a_connection(&systemd_states()) {
+    let running = if ask_systemd && Manager::waiting() {
         None
     } else {
         client.status().await?
     };
-    let setup = units_state();
+    let setup = Manager::state();
     if json {
         let setup = setup.map(Units::as_str);
         writeln!(
@@ -48,24 +47,6 @@ pub async fn status(
         out.write_all(text.as_bytes())?;
     }
     Ok(())
-}
-
-/// What `systemctl --user is-active` says of the socket and the service, one
-/// line each; empty when systemd cannot be asked.
-pub(crate) fn systemd_states() -> String {
-    Command::new("systemctl")
-        .args(["--user", "is-active", "nowcast.socket", "nowcast.service"])
-        .output()
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default()
-}
-
-/// Whether systemd holds the socket while the service does not run, or is
-/// stopping: a connection would start it.
-pub(crate) fn waits_for_a_connection(states: &str) -> bool {
-    let mut lines = states.lines();
-    let (socket, service) = (lines.next(), lines.next());
-    socket == Some("active") && matches!(service, Some("inactive" | "failed" | "deactivating"))
 }
 
 /// The status for a human, `running` being the service's `GET /v1/status`
@@ -270,20 +251,6 @@ mod tests {
             NOW.parse().unwrap(),
             false,
         )
-    }
-
-    #[test]
-    fn a_socket_held_by_systemd_without_its_service_waits_for_a_connection() {
-        assert!(waits_for_a_connection("active\ninactive\n"));
-        assert!(waits_for_a_connection("active\nfailed\n"));
-        // Stopping once idle: systemd would start it again for the connection.
-        assert!(waits_for_a_connection("active\ndeactivating\n"));
-        assert!(!waits_for_a_connection("active\nactive\n"));
-        assert!(!waits_for_a_connection("active\nactivating\n"));
-        // No socket unit: nothing starts the service on a connection.
-        assert!(!waits_for_a_connection("inactive\ninactive\n"));
-        // systemd could not be asked.
-        assert!(!waits_for_a_connection(""));
     }
 
     #[test]

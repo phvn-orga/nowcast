@@ -3,9 +3,9 @@
 //! at them, then links them like any brick (contract section 2).
 
 use std::io;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
+use nowcast_platform::Dirs;
 use nowcast_types::BrickName;
 
 use crate::manifest::{ManifestError, load_manifest};
@@ -66,8 +66,13 @@ pub enum EnableError {
 }
 
 /// Activates the declaration file at `declaration`: checks it loads, then
-/// links `<bricks>/<name>.toml` to it, replacing an earlier link of that name.
-pub fn enable(bricks: &Path, declaration: &Path) -> Result<BrickName, EnableError> {
+/// links `<bricks>/<name>.toml` to it as `dirs` links, replacing an earlier
+/// link of that name.
+pub fn enable(
+    dirs: &dyn Dirs,
+    bricks: &Path,
+    declaration: &Path,
+) -> Result<BrickName, EnableError> {
     let loaded = load_manifest(declaration)?;
     let target = declaration.canonicalize()?;
     let link = bricks.join(format!("{}.toml", loaded.name));
@@ -78,7 +83,7 @@ pub fn enable(bricks: &Path, declaration: &Path) -> Result<BrickName, EnableErro
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    symlink(&target, &link)?;
+    dirs.link(&target, &link)?;
     Ok(loaded.name)
 }
 
@@ -124,6 +129,7 @@ schema = "schemas/one.json"
         files: &[(DECLARATION, DECL), ("schemas/one.json", SCHEMA)],
     };
 
+    #[cfg(unix)]
     #[test]
     fn enabling_writes_the_files_and_links_the_declaration() {
         let root = tempfile::tempdir().unwrap();
@@ -134,7 +140,7 @@ schema = "schemas/one.json"
             std::fs::read_to_string(data.join("native/schemas/one.json")).unwrap(),
             SCHEMA
         );
-        let name = enable(&bricks, &declaration).unwrap();
+        let name = enable(nowcast_platform::dirs(), &bricks, &declaration).unwrap();
         assert_eq!(name.as_str(), "native");
         let link = bricks.join("native.toml");
         assert_eq!(
@@ -142,7 +148,7 @@ schema = "schemas/one.json"
             declaration.canonicalize().unwrap()
         );
         // Enabling again replaces the link.
-        enable(&bricks, &declaration).unwrap();
+        enable(nowcast_platform::dirs(), &bricks, &declaration).unwrap();
         assert!(disable(&bricks, &name).unwrap());
         assert!(!link.exists());
         assert!(!disable(&bricks, &name).unwrap());
@@ -156,7 +162,7 @@ schema = "schemas/one.json"
         std::fs::create_dir_all(&bricks).unwrap();
         std::fs::write(bricks.join("native.toml"), "mine").unwrap();
         assert!(matches!(
-            enable(&bricks, &declaration),
+            enable(nowcast_platform::dirs(), &bricks, &declaration),
             Err(EnableError::NotALink { .. })
         ));
         let name = BrickName::new("native").unwrap();

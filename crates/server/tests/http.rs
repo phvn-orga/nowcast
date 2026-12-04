@@ -1,6 +1,9 @@
 //! The server against the fakes of every module: the client API conformance
 //! suite, then the cases the contract leaves to the server.
 
+// The clients connect over a Unix socket.
+#![cfg(unix)]
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -11,6 +14,7 @@ use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use nowcast_conformance::api::{ApiHarness, ApiSubject, ProbeMode, REFUSAL_CODE, encode};
 use nowcast_conformance::{block_on, probe};
+use nowcast_platform::{Listener, SystemListener};
 use nowcast_server::{MAX_BODY, Server};
 use nowcast_traits::fake::{FakeDiscovery, FakeIdentity, FakeRouter, FakeSessions, FakeSupervisor};
 use nowcast_traits::{
@@ -21,7 +25,7 @@ use nowcast_types::QualifiedFlowId;
 use nowcast_types::{BrickName, Event, EventId, StreamEvent, SubscriptionId};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixStream;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -61,7 +65,7 @@ fn start_with<I: Identity>(identity: I, mode: ProbeMode) -> Harness<I> {
     }
     let dir = tempfile::tempdir().expect("a temporary directory");
     let socket = dir.path().join("nowcast.sock");
-    let listener = UnixListener::bind(&socket).expect("a socket");
+    let listener = SystemListener::bind(&socket).expect("a socket");
     let server = Server {
         router: Arc::clone(&router),
         supervisor: Arc::clone(&supervisor),
@@ -919,7 +923,7 @@ fn several_requests_share_one_connection() {
 struct Blind;
 
 impl Identity for Blind {
-    fn identify(&self, _socket: std::os::fd::BorrowedFd<'_>) -> std::io::Result<Anchor> {
+    fn identify(&self, _socket: nowcast_traits::PeerSocket<'_>) -> std::io::Result<Anchor> {
         Err(std::io::Error::other("no peer pidfd"))
     }
 
@@ -1050,7 +1054,7 @@ fn an_anchor_dying_while_its_brick_resolves_keeps_no_subscription() {
             started_at: SystemTime::now(),
             validators: Default::default(),
         };
-        let task = tokio::spawn(server.serve(UnixListener::bind(&socket).unwrap()));
+        let task = tokio::spawn(server.serve(SystemListener::bind(&socket).unwrap()));
         let declared = send(&socket, "PUT", "/v1/session", &[], r#"{"id":"s"}"#).await;
         assert_eq!(declared.status(), 204);
         let body = json!({ "brick": probe::NAME, "kind": probe::KIND, "params": { "id": "a" } });
@@ -1176,7 +1180,7 @@ fn an_anchor_dying_while_its_stream_opens_gets_no_stream() {
             started_at: SystemTime::now(),
             validators: Default::default(),
         };
-        let task = tokio::spawn(server.serve(UnixListener::bind(&socket).unwrap()));
+        let task = tokio::spawn(server.serve(SystemListener::bind(&socket).unwrap()));
         let declared = send(&socket, "PUT", "/v1/session", &[], r#"{"id":"s"}"#).await;
         assert_eq!(declared.status(), 204);
         let response = send(&socket, "GET", "/v1/stream", &[], "").await;

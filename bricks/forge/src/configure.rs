@@ -265,6 +265,7 @@ mod tests {
         assert_eq!(fake.secrets.kept(Forge::GitHub), None);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_configuration_not_written_keeps_the_token_it_names() {
         use std::os::unix::fs::PermissionsExt;

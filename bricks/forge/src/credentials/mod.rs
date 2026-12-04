@@ -1,23 +1,29 @@
 //! Where each forge's token comes from. The user chooses, forge by forge, at
 //! the brick's configuration ([`crate::configure()`]): the forge's CLI, or a
 //! token they give. The choice is kept in the brick's own configuration file,
-//! which holds no secret; a token goes to the system keyring (Secret
-//! Service). Only the chosen source is read, and nothing chosen gives no
-//! token.
+//! which holds no secret; a token goes to the system keyring (the Secret
+//! Service on Linux). Only the chosen source is read, and nothing chosen
+//! gives no token.
 
 use std::future::Future;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use nowcast_platform::Dirs;
 use serde::{Deserialize, Serialize};
 
-/// The configuration file, under `$XDG_CONFIG_HOME`: beside the bricks
-/// directory (`nowcast/bricks/`), not in it.
-const CONFIG: &str = "nowcast/forge/config.toml";
+// The system's keyring and file identity, chosen here once (see
+// `nowcast_platform`).
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod sys;
+
+/// The configuration file, under nowcast's configuration directory: beside
+/// the bricks directory (`bricks/`), not in it.
+const CONFIG: &str = "forge/config.toml";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Forge {
@@ -29,6 +35,8 @@ impl Forge {
     pub const ALL: [Self; 2] = [Self::GitHub, Self::Azure];
 
     /// Its table in the configuration file, and its keyring attribute.
+    // Read by the Linux keyring only, until the Windows one is written.
+    #[allow(dead_code)]
     pub const fn key(self) -> &'static str {
         match self {
             Self::GitHub => "github",
@@ -117,9 +125,10 @@ impl Config {
 }
 
 /// The configuration file as seen from outside: its modification time,
-/// inode and size, `None` when it is absent. Each configuration rewrites the
-/// file whole, a new token included, so a token obtained under one stamp may
-/// come from a source no longer chosen under another.
+/// identity on the file system (the inode on Linux) and size, `None` when
+/// it is absent. Each configuration rewrites the file whole, a new token
+/// included, so a token obtained under one stamp may come from a source no
+/// longer chosen under another.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Stamp(Option<(Option<SystemTime>, u64, u64)>);
 
@@ -146,7 +155,7 @@ pub struct Credentials {
 impl Credentials {
     /// The user's configuration file and the system keyring.
     pub fn system() -> Self {
-        Self::new(config_path_from_env(), Arc::new(Keyring))
+        Self::new(config_path(), Arc::new(sys::Keyring))
     }
 
     pub fn new(config: Option<PathBuf>, secrets: Arc<dyn Secrets>) -> Self {
@@ -179,7 +188,7 @@ impl Credentials {
             .config
             .as_deref()
             .and_then(|p| std::fs::metadata(p).ok());
-        Stamp(metadata.map(|m| (m.modified().ok(), m.ino(), m.len())))
+        Stamp(metadata.map(|m| (m.modified().ok(), sys::file_id(&m), m.len())))
     }
 
     /// The token the user gave for `forge`, from the keyring.
@@ -191,65 +200,11 @@ impl Credentials {
     }
 }
 
-/// `$XDG_CONFIG_HOME/nowcast/forge/config.toml`, `~/.config` standing for
-/// `$XDG_CONFIG_HOME` when it is unset, empty or relative; `None` without a
-/// home either.
-pub fn config_path_from_env() -> Option<PathBuf> {
-    let xdg = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute());
-    let base = match xdg {
-        Some(dir) => dir,
-        None => PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?).join(".config"),
-    };
-    Some(base.join(CONFIG))
-}
-
-/// The system keyring, through the Secret Service.
-struct Keyring;
-
-impl Keyring {
-    fn attributes(forge: Forge) -> [(&'static str, &'static str); 3] {
-        [
-            ("application", "nowcast"),
-            ("brick", crate::NAME),
-            ("forge", forge.key()),
-        ]
-    }
-}
-
-impl Secrets for Keyring {
-    fn get(&self, forge: Forge) -> Pending<'_, Option<String>> {
-        Box::pin(async move {
-            let keyring = oo7::Keyring::new().await.ok()?;
-            let items = keyring.search_items(&Self::attributes(forge)).await.ok()?;
-            let secret = items.first()?.secret().await.ok()?;
-            secret.as_str().map(str::to_owned)
-        })
-    }
-
-    fn set<'a>(&'a self, forge: Forge, token: &'a str) -> Pending<'a, Result<(), String>> {
-        Box::pin(async move {
-            let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-            keyring.unlock().await.map_err(|e| e.to_string())?;
-            let label = format!("nowcast forge: {} token", forge.title());
-            keyring
-                .create_item(&label, &Self::attributes(forge), token, true)
-                .await
-                .map_err(|e| e.to_string())
-        })
-    }
-
-    fn delete(&self, forge: Forge) -> Pending<'_, Result<(), String>> {
-        Box::pin(async move {
-            let keyring = oo7::Keyring::new().await.map_err(|e| e.to_string())?;
-            keyring.unlock().await.map_err(|e| e.to_string())?;
-            keyring
-                .delete(&Self::attributes(forge))
-                .await
-                .map_err(|e| e.to_string())
-        })
-    }
+/// The configuration file in nowcast's configuration directory; `None` when
+/// the system gives no such directory.
+pub fn config_path() -> Option<PathBuf> {
+    let dir = nowcast_platform::dirs().config_dir().ok()?;
+    Some(dir.join(CONFIG))
 }
 
 #[cfg(test)]

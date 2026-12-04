@@ -1,6 +1,9 @@
 //! `Server::serve_until_idle`: when the server counts as used, and the races
 //! around the end of the idle delay. The clock is real, so the delay is short.
 
+// The clients connect over a Unix socket.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -10,6 +13,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use nowcast_conformance::probe;
+use nowcast_platform::{Listener, SystemListener};
 use nowcast_server::Server;
 use nowcast_traits::fake::{FakeDiscovery, FakeIdentity, FakeRouter, FakeSessions, FakeSupervisor};
 use nowcast_traits::{AnchorId, Router};
@@ -17,7 +21,7 @@ use nowcast_types::QualifiedFlowId;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{UnixListener, UnixStream};
+use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -41,14 +45,14 @@ impl Drop for Harness {
     }
 }
 
-fn listener() -> (UnixListener, PathBuf, TempDir) {
+fn listener() -> (SystemListener, PathBuf, TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("nowcast.sock");
-    (UnixListener::bind(&socket).unwrap(), socket, dir)
+    (SystemListener::bind(&socket).unwrap(), socket, dir)
 }
 
 /// Serves `listener` until idle for `idle`.
-fn serve(listener: UnixListener, socket: PathBuf, dir: TempDir, idle: Duration) -> Harness {
+fn serve(listener: SystemListener, socket: PathBuf, dir: TempDir, idle: Duration) -> Harness {
     let router = Arc::new(FakeRouter::new());
     let discovery = Arc::new(FakeDiscovery::new());
     discovery.insert(probe::declaration(vec!["probe".into()], PathBuf::from("/")));

@@ -6,6 +6,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use nowcast_platform::Dirs as _;
 use nowcast_traits::{Discovery, DiscoveryChange};
 use nowcast_types::BrickName;
 use tempfile::TempDir;
@@ -81,11 +82,12 @@ impl Layout {
 
     /// Activates a fixture: links `bricks/<link>` to `repo/<fixture>`.
     fn activate(&self, fixture: &str, link: &str) {
-        std::os::unix::fs::symlink(
-            self.path("repo").join(fixture),
-            self.path("bricks").join(link),
-        )
-        .unwrap();
+        nowcast_platform::dirs()
+            .link(
+                &self.path("repo").join(fixture),
+                &self.path("bricks").join(link),
+            )
+            .unwrap();
     }
 }
 

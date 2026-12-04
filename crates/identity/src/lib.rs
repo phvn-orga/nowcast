@@ -1,11 +1,15 @@
 //! Peer identity: the anchor process and client kind of a connection.
 //!
-//! For each connection on the service's Unix socket, [`PeerIdentity`] takes a
-//! pidfd on the connected process from the kernel (`SO_PEERPIDFD`), walks up
-//! its ancestors, and anchors the connection on the nearest process whose
-//! executable matches a declared client kind, the connected process included.
-//! When none matches, the connected process anchors itself, with no kind. The
-//! anchor is held by a pidfd, which signals its death.
+//! For each connection on the service's Unix socket, [`PeerIdentity`] has the
+//! system name and hold the connected process, walks up its ancestors, and
+//! anchors the connection on the nearest process whose executable matches a
+//! declared client kind, the connected process included. When none matches,
+//! the connected process anchors itself, with no kind. The anchor stays held,
+//! which signals its death.
+//!
+//! What reads the system is behind one interface, with a module per system:
+//! on Linux, a pidfd from the kernel (`SO_PEERPIDFD`) and `/proc`. Matching
+//! the kinds and issuing the anchors are written once.
 //!
 //! The client kinds are read again for each connection, so that a kind the
 //! user changes while the service runs applies from the next connection.
@@ -14,11 +18,16 @@
 //! authenticate them: a program of that user can launch an agent or replace
 //! its executable (`00-cadrage.md`, the accepted security limit).
 //!
-//! Linux only, 6.5 or later.
+//! Linux 6.5 or later. Not yet written for Windows, where identifying a
+//! connection fails with [`std::io::ErrorKind::Unsupported`].
 
 mod kinds;
 mod peer;
-mod process;
+// The system's processes, chosen here once (see `nowcast_platform`).
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(windows, path = "windows/mod.rs")]
+mod sys;
+mod system;
 
 pub use kinds::KindMatcher;
 pub use peer::PeerIdentity;

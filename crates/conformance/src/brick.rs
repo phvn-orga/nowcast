@@ -37,7 +37,8 @@ const ANSWER: Duration = Duration::from_secs(10);
 
 struct Running {
     child: Child,
-    stdin: ChildStdin,
+    /// The brick's input, `None` once closed.
+    stdin: Option<ChildStdin>,
     /// The frames of standard output, read by a task so that waiting on them
     /// with a timeout never cuts a frame. Closes at the end of the output.
     frames: UnboundedReceiver<Result<Vec<u8>, String>>,
@@ -65,7 +66,7 @@ impl Running {
         });
         Self {
             child,
-            stdin,
+            stdin: Some(stdin),
             frames,
         }
     }
@@ -79,11 +80,17 @@ impl Running {
     }
 
     async fn send(&mut self, msg: &ServiceMessage) {
-        self.stdin
+        let stdin = self.stdin.as_mut().expect("the brick's input is open");
+        stdin
             .write_all(&reference::encode_service(msg))
             .await
             .expect("the brick reads its input");
-        self.stdin.flush().await.unwrap();
+        stdin.flush().await.unwrap();
+    }
+
+    /// Closes the brick's input.
+    fn close_input(&mut self) {
+        self.stdin = None;
     }
 
     /// The next message, `None` once the output is closed.
@@ -93,6 +100,16 @@ impl Running {
             .unwrap_or_else(|_| panic!("no message within {within:?}"))?
             .unwrap_or_else(|e| panic!("unreadable output: {e}"));
         Some(reference::decode_brick(&frame).unwrap_or_else(|e| panic!("invalid message: {e}")))
+    }
+
+    /// Reads the output until it closes, within [`ANSWER`] in all: a brick
+    /// that keeps writing fails rather than holding the suite forever.
+    async fn drain(&mut self) {
+        timeout(ANSWER, async {
+            while self.try_recv(ANSWER).await.is_some() {}
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the output still open after {ANSWER:?}"));
     }
 
     async fn recv(&mut self, within: Duration) -> BrickMessage {
@@ -234,7 +251,17 @@ pub async fn shutdown_ends_the_brick<S: BrickSubject>() {
     let mut brick = Running::ready::<S>().await;
     brick.subscribe::<S>(1).await;
     brick.send(&ServiceMessage::Shutdown).await;
-    while brick.try_recv(ANSWER).await.is_some() {}
+    brick.drain().await;
+    brick.exit().await;
+}
+
+/// At the end of its input, without `shutdown`, the brick exits as on
+/// `shutdown`.
+pub async fn end_of_input_ends_the_brick<S: BrickSubject>() {
+    let mut brick = Running::ready::<S>().await;
+    brick.subscribe::<S>(1).await;
+    brick.close_input();
+    brick.drain().await;
     brick.exit().await;
 }
 
@@ -257,6 +284,7 @@ macro_rules! brick_suite {
                     release_gets_no_answer,
                     refresh_scope_gets_no_answer,
                     shutdown_ends_the_brick,
+                    end_of_input_ends_the_brick,
                 ]
             );
         }

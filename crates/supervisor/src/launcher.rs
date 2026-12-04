@@ -3,17 +3,19 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use nowcast_codec::{CodecError, read_brick, write_service};
+use nowcast_platform::{Lookup, Programs, SystemPrograms};
 use nowcast_traits::{BrickConnection, BrickDeclaration, BrickLauncher, BrickProcess};
 use nowcast_types::{BrickMessage, BrickName, ServiceMessage};
-use rustix::io::Errno;
-use rustix::process::{Pid, Signal as RawSignal, kill_process_group};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 use tokio::time::{Instant, timeout_at};
 use tracing::{debug, info, warn};
+
+use crate::sys::Group;
+use crate::system::BrickGroup;
 
 /// The program name that designates the service's own executable, whatever
 /// the `PATH`: how a native brick (`nowcast brick <name>`) is launched.
@@ -25,11 +27,11 @@ pub const SELF: &str = "nowcast";
 /// `info` event of the brick, for the journal; a line over 8 KiB is logged
 /// in pieces of 8 KiB.
 ///
-/// Each brick runs in its own process group, which receives the signals: a
-/// brick launched through a wrapper (`sh -c`, `npx`, `uv run`) stops with
-/// everything it started. Once the brick's process has exited, what is left
-/// in its group is killed, so that a relaunch never meets an earlier
-/// instance.
+/// Each brick runs in its own group (a process group on Linux), which
+/// terminating and killing reach: a brick launched through a wrapper
+/// (`sh -c`, `npx`, `uv run`) stops with everything it started. Once the
+/// brick's process has exited, what is left in its group is killed, so that
+/// a relaunch never meets an earlier instance.
 ///
 /// The connection's `from_brick` closes once the process has exited, so that
 /// its end means the process is gone. The exit ends the output even if
@@ -76,23 +78,13 @@ impl BrickLauncher for ProcessLauncher {
         let (program, args) = brick.command.split_first().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "the brick's command is empty")
         })?;
-        let mut command = if program == SELF {
-            // Resolved by the kernel at exec, in the forked service: the
-            // service's own binary, even once an upgrade has replaced the file.
-            let mut command = Command::new("/proc/self/exe");
-            command.arg0(SELF);
-            command
-        } else {
-            Command::new(program)
-        };
-        let mut child = command
+        let mut child = Group::command(program)?
             .args(args)
             .current_dir(&brick.dir)
             .envs(&brick.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| why_not_started(e, program, brick))?;
@@ -102,10 +94,7 @@ impl BrickLauncher for ProcessLauncher {
         let stderr = child.stderr.take().expect(piped);
         let pid = child.id();
         info!(brick = %brick.name, pid, "brick launched");
-        // The brick leads its own group: the group id is its pid.
-        let group = pid
-            .and_then(|id| i32::try_from(id).ok())
-            .and_then(Pid::from_raw);
+        let group = Group::of(&child)?;
 
         let (to_brick, outgoing) = unbounded_channel();
         let (incoming, from_brick) = unbounded_channel();
@@ -153,8 +142,10 @@ fn why_not_started(e: io::Error, program: &str, brick: &BrickDeclaration) -> io:
                 // A program that exists fails the same way when what runs it
                 // (its #! line, or its dynamic loader) is missing.
                 let exists = match &path {
-                    Some(path) => std::env::split_paths(path)
-                        .any(|entry| brick.dir.join(entry).join(program).is_file()),
+                    Some(path) => matches!(
+                        SystemPrograms.find(program, path, &brick.dir),
+                        Ok(Lookup::Found | Lookup::NotExecutable(_))
+                    ),
                     None => program.contains('/') && brick.dir.join(program).is_file(),
                 };
                 match path {
@@ -277,7 +268,7 @@ async fn log(brick: BrickName, stderr: ChildStderr) {
 async fn wait(
     brick: BrickName,
     mut child: Child,
-    group: Option<Pid>,
+    group: Group,
     mut signals: UnboundedReceiver<Signal>,
     exited: oneshot::Sender<()>,
 ) {
@@ -286,8 +277,8 @@ async fn wait(
         tokio::select! {
             status = child.wait() => break status,
             signal = signals.recv(), if listening => match signal {
-                Some(Signal::Term) => signal_group(&brick, group, RawSignal::TERM),
-                Some(Signal::Kill) => signal_group(&brick, group, RawSignal::KILL),
+                Some(Signal::Term) => group.terminate(&brick),
+                Some(Signal::Kill) => group.kill(&brick),
                 None => listening = false,
             },
         }
@@ -296,19 +287,8 @@ async fn wait(
         Ok(status) => info!(brick = %brick, %status, "brick exited"),
         Err(e) => warn!(brick = %brick, "cannot wait for the brick: {e}"),
     }
-    // A group id stays taken while any process is in the group, so the
-    // brick's leftovers are still the ones reached.
-    signal_group(&brick, group, RawSignal::KILL);
+    // The group outlives the brick's process, so the brick's leftovers are
+    // still the ones reached.
+    group.kill(&brick);
     let _ = exited.send(());
-}
-
-fn signal_group(brick: &BrickName, group: Option<Pid>, signal: RawSignal) {
-    let Some(group) = group else {
-        return;
-    };
-    match kill_process_group(group, signal) {
-        // Nobody is left in the group.
-        Ok(()) | Err(Errno::SRCH) => {}
-        Err(e) => warn!(brick = %brick, "cannot signal the brick's group: {e}"),
-    }
 }

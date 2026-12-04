@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::os::fd::AsFd;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -15,6 +14,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use nowcast_platform::{Connection, Listener};
 use nowcast_traits::{
     AnchorId, BrickState, Discovery, Identity, InputError, Router, Sessions, Supervisor,
 };
@@ -25,7 +25,6 @@ use nowcast_types::{
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
@@ -122,7 +121,7 @@ where
     /// Serves `listener` until the returned future is dropped, which closes
     /// every open connection with it, event streams included. A failed
     /// `accept` is logged and retried; a failed connection only ends itself.
-    pub async fn serve(self, listener: UnixListener) {
+    pub async fn serve(self, listener: impl Listener) {
         self.run(listener, None).await;
     }
 
@@ -136,11 +135,11 @@ where
     /// keeps the server running. When this returns, every
     /// connection is closed and the listener is dropped, so that a connection
     /// arriving later waits in the socket's queue for whoever listens next.
-    pub async fn serve_until_idle(self, listener: UnixListener, idle: Duration) {
+    pub async fn serve_until_idle(self, listener: impl Listener, idle: Duration) {
         self.run(listener, Some(idle)).await;
     }
 
-    async fn run(self, listener: UnixListener, idle: Option<Duration>) {
+    async fn run(self, listener: impl Listener, idle: Option<Duration>) {
         let mut subscribed = self.router.has_subscriptions();
         let server = Arc::new(self);
         // Owned here, so that dropping this future aborts every connection.
@@ -162,7 +161,7 @@ where
             tokio::select! {
                 biased;
                 accepted = listener.accept() => match accepted {
-                    Ok((stream, _)) => {
+                    Ok(stream) => {
                         connections.spawn(Arc::clone(&server).connection(stream));
                     }
                     Err(e) => {
@@ -190,12 +189,12 @@ where
         }
     }
 
-    async fn connection(self: Arc<Self>, stream: UnixStream) {
+    async fn connection(self: Arc<Self>, stream: impl Connection) {
         // A connection whose peer cannot be identified still gets answers:
         // a `500` on every request says why, where closing would not.
         let anchor = self
             .identity
-            .identify(stream.as_fd())
+            .identify(stream.peer())
             .map(|anchor| (anchor.id, anchor.process))
             .map_err(|e| {
                 tracing::warn!("cannot identify a connected process: {e}");

@@ -1,21 +1,17 @@
 //! Where the service listens and which session the tool declares.
 
-use std::ffi::OsString;
+use std::io;
 use std::path::PathBuf;
 
 use nowcast_types::SessionId;
 
 use crate::error::CliError;
 
-/// The socket's directory under `$XDG_RUNTIME_DIR`, and its file name.
-const SOCKET_DIR: &str = "nowcast";
-const SOCKET_NAME: &str = "nowcast.sock";
-
 /// The socket given on the command line or in `NOWCAST_SOCKET`, otherwise
-/// `$XDG_RUNTIME_DIR/nowcast/nowcast.sock`.
+/// the system's `default` one.
 pub fn socket_path(
     explicit: Option<PathBuf>,
-    runtime_dir: Option<OsString>,
+    default: io::Result<PathBuf>,
 ) -> Result<PathBuf, CliError> {
     if let Some(path) = explicit {
         if path.as_os_str().is_empty() {
@@ -23,14 +19,7 @@ pub fn socket_path(
         }
         return Ok(path);
     }
-    // The XDG specification says to ignore a relative runtime directory.
-    match runtime_dir.map(PathBuf::from) {
-        Some(dir) if dir.is_absolute() => Ok(dir.join(SOCKET_DIR).join(SOCKET_NAME)),
-        _ => Err(CliError::Usage(
-            "XDG_RUNTIME_DIR is not set to an absolute path: pass --socket or set NOWCAST_SOCKET"
-                .into(),
-        )),
-    }
+    default.map_err(|e| CliError::Usage(format!("{e}: pass --socket or set NOWCAST_SOCKET")))
 }
 
 /// The session the tool declares, and whether it replaces the anchor's.
@@ -60,29 +49,37 @@ pub fn session(explicit: Option<String>, pid: u32) -> Result<Declaration, CliErr
 mod tests {
     use super::*;
 
+    fn no_default() -> io::Result<PathBuf> {
+        Err(io::Error::new(io::ErrorKind::NotFound, "no default"))
+    }
+
     #[test]
     fn an_explicit_socket_wins() {
-        let path = socket_path(Some("/tmp/s.sock".into()), Some("/run/user/1".into())).unwrap();
+        let path = socket_path(Some("/tmp/s.sock".into()), Ok("/run/s.sock".into())).unwrap();
+        assert_eq!(path, PathBuf::from("/tmp/s.sock"));
+        let path = socket_path(Some("/tmp/s.sock".into()), no_default()).unwrap();
         assert_eq!(path, PathBuf::from("/tmp/s.sock"));
     }
 
     #[test]
-    fn the_default_socket_is_under_the_runtime_dir() {
-        let path = socket_path(None, Some("/run/user/1000".into())).unwrap();
-        assert_eq!(path, PathBuf::from("/run/user/1000/nowcast/nowcast.sock"));
+    fn the_default_socket_is_the_systems() {
+        let path = socket_path(None, Ok("/run/s.sock".into())).unwrap();
+        assert_eq!(path, PathBuf::from("/run/s.sock"));
     }
 
     #[test]
-    fn no_usable_runtime_dir_is_a_usage_error() {
-        for runtime_dir in [None, Some("".into()), Some("relative/dir".into())] {
-            let error = socket_path(None, runtime_dir).unwrap_err();
-            assert!(matches!(error, CliError::Usage(_)), "{error:?}");
+    fn no_default_socket_is_a_usage_error() {
+        match socket_path(None, no_default()).unwrap_err() {
+            CliError::Usage(message) => {
+                assert_eq!(message, "no default: pass --socket or set NOWCAST_SOCKET")
+            }
+            error => panic!("{error:?}"),
         }
     }
 
     #[test]
     fn an_empty_socket_is_a_usage_error() {
-        let error = socket_path(Some("".into()), Some("/run/user/1".into())).unwrap_err();
+        let error = socket_path(Some("".into()), Ok("/run/s.sock".into())).unwrap_err();
         assert!(matches!(error, CliError::Usage(_)));
     }
 

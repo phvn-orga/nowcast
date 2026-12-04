@@ -1,6 +1,9 @@
 //! `nowcast reload` against a fake service found as systemd holds it, under
 //! units `nowcast setup` wrote, with a `systemctl` that records its calls.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use std::os::unix::fs::PermissionsExt;

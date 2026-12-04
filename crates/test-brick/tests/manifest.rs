@@ -5,6 +5,9 @@
 //! brick's own file with it: the file must load, and declare exactly the
 //! conformance probe.
 
+// The suite links declarations and takes Unix paths, on Linux only so far.
+#![cfg(unix)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -7,29 +7,11 @@ use std::path::Path;
 use futures::TryStreamExt;
 use wl_nl80211::{Nl80211Attr, Nl80211RateInfo, Nl80211StationInfo};
 
-/// An interface's counters, from its `statistics/`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Counters {
-    pub rx_bytes: u64,
-    pub tx_bytes: u64,
-    /// Errors, both directions.
-    pub errors: u64,
-    /// Dropped packets, both directions.
-    pub dropped: u64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Interface {
-    pub name: String,
-    pub wifi: bool,
-    /// The kernel's `operstate`.
-    pub link: String,
-    pub index: Option<u32>,
-    pub counters: Option<Counters>,
-}
+use crate::sources::{Interface, InterfaceCounters as Counters, Wifi};
 
 /// The physical interfaces under `root`: those with a `device`. That leaves
-/// out `lo`, bridges, `veth` pairs and tunnels.
+/// out `lo`, bridges, `veth` pairs and tunnels. The link is the kernel's
+/// `operstate`, the counters come from `statistics/`.
 pub fn interfaces(root: &Path) -> Vec<Interface> {
     let Ok(entries) = fs::read_dir(root.join("sys/class/net")) else {
         return Vec::new();
@@ -64,14 +46,6 @@ pub fn interfaces(root: &Path) -> Vec<Interface> {
         .collect();
     interfaces.sort_by(|a, b| a.name.cmp(&b.name));
     interfaces
-}
-
-/// The radio link of a Wi-Fi interface to its access point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Wifi {
-    pub signal_dbm: Option<i64>,
-    pub rx_mbit_s: Option<i64>,
-    pub tx_mbit_s: Option<i64>,
 }
 
 /// The link of the interface `index`, `None` without a station (not
@@ -138,7 +112,7 @@ fn mbit_s(rate: &[Nl80211RateInfo]) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Tree;
+    use crate::sys::testing::Tree;
 
     fn interface(tree: &Tree, name: &str, physical: bool, wireless: bool) {
         let dir = format!("sys/class/net/{name}");

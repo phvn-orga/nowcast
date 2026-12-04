@@ -1,5 +1,8 @@
 //! `nowcast refresh <flow>` against a fake service.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use std::process::Output;

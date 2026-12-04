@@ -2,6 +2,9 @@
 //! [`ProcessLauncher`], and the launcher on its own. The clock is real, so the
 //! delays are shortened.
 
+// Real brick processes, which the launcher starts on Linux only so far.
+#![cfg(unix)]
+
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};

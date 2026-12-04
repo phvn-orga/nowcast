@@ -1781,6 +1781,7 @@ dependencies = [
  "nowcast-codec",
  "nowcast-conformance",
  "nowcast-discovery",
+ "nowcast-platform",
  "nowcast-types",
  "reqwest",
  "rustls",
@@ -1798,6 +1799,7 @@ dependencies = [
  "jiff",
  "nowcast-brick-build",
  "nowcast-codec",
+ "nowcast-platform",
  "nowcast-types",
  "oo7",
  "reqwest",
@@ -1818,6 +1820,7 @@ dependencies = [
  "libc",
  "nowcast-brick-build",
  "nowcast-codec",
+ "nowcast-platform",
  "nowcast-types",
  "rustix",
  "serde_json",
@@ -1846,6 +1849,7 @@ dependencies = [
  "nowcast-conformance",
  "nowcast-daemon",
  "nowcast-discovery",
+ "nowcast-platform",
  "nowcast-supervisor",
  "nowcast-traits",
  "nowcast-types",
@@ -1874,6 +1878,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "rmpv",
@@ -1888,6 +1893,7 @@ version = "0.1.0-alpha.12"
 dependencies = [
  "nowcast-discovery",
  "nowcast-identity",
+ "nowcast-platform",
  "nowcast-router",
  "nowcast-server",
  "nowcast-sessions",
@@ -1911,6 +1917,7 @@ dependencies = [
  "notify",
  "nowcast-conformance",
  "nowcast-identity",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "semver",
@@ -1942,8 +1949,20 @@ dependencies = [
  "globset",
  "libc",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
+ "rustix",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "nowcast-platform"
+version = "0.1.0-alpha.12"
+dependencies = [
+ "nowcast-traits",
  "rustix",
  "tempfile",
  "tokio",
@@ -1971,6 +1990,7 @@ dependencies = [
  "jiff",
  "jsonschema",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "serde",
@@ -1999,6 +2019,7 @@ version = "0.1.0-alpha.12"
 dependencies = [
  "nowcast-codec",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-test-brick",
  "nowcast-traits",
  "nowcast-types",
@@ -2017,6 +2038,7 @@ version = "0.1.0-alpha.12"
 dependencies = [
  "nowcast-codec",
  "nowcast-conformance",
+ "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "semver",

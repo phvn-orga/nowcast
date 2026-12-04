@@ -8,6 +8,7 @@ publish.workspace = true
 jiff = { version = "0.2.39", default-features = false, features = ["std"] }
 notify = "8.2.1"
 nowcast-codec = { path = "../../crates/codec" }
+nowcast-platform = { path = "../../crates/platform" }
 nowcast-types = { path = "../../crates/types" }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

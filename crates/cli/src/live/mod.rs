@@ -23,8 +23,8 @@ use serde_json::Value;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::client::{Client, EventStream};
-use crate::commands::status::{systemd_states, waits_for_a_connection};
 use crate::error::CliError;
+use crate::service::{Manager, ServiceManager};
 
 use model::{Model, Tab};
 use ui::Hits;
@@ -79,14 +79,14 @@ pub async fn live(client: &Client, ask_systemd: bool) -> Result<(), CliError> {
 
 /// The service's state, `None` when it is stopped. Under systemd, a service
 /// a connection would start counts as stopped, and is left alone.
-/// `systemctl` runs off the runtime: it blocks, and a stuck one must not
-/// freeze the screen.
+/// The service manager is asked off the runtime: `systemctl` blocks, and a
+/// stuck one must not freeze the screen.
 async fn running(client: &Client, ask_systemd: bool) -> Result<Option<Value>, CliError> {
     if ask_systemd {
-        let states = tokio::task::spawn_blocking(systemd_states)
+        let waiting = tokio::task::spawn_blocking(Manager::waiting)
             .await
             .unwrap_or_default();
-        if waits_for_a_connection(&states) {
+        if waiting {
             return Ok(None);
         }
     }

@@ -5,12 +5,16 @@ use tokio::sync::mpsc;
 
 use crate::BrickDeclaration;
 
-/// Signals to a running brick process.
+/// Stops a running brick process and what it started, in the system's own
+/// way: on Linux, a signal to its process group; on Windows, the end of its job
+/// object.
 pub trait BrickProcess: Send + 'static {
-    /// Sends `SIGTERM`.
+    /// Asks the brick to exit: `SIGTERM` on Linux, which the brick may handle;
+    /// the end of its job object on Windows, which has no such request.
     fn terminate(&mut self);
 
-    /// Sends `SIGKILL`.
+    /// Ends the brick, which cannot prevent it: `SIGKILL` on Linux, the end of
+    /// its job object on Windows.
     fn kill(&mut self);
 
     /// The process id, `None` when unknown.

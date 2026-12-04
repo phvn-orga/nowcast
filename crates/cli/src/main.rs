@@ -18,6 +18,7 @@ mod error;
 mod live;
 mod native;
 mod output;
+mod service;
 mod sse;
 
 use std::io;
@@ -25,6 +26,7 @@ use std::process::ExitCode;
 
 use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
+use nowcast_platform::Dirs;
 
 use crate::args::{BricksAction, Cli, Command};
 use crate::client::Client;
@@ -111,7 +113,7 @@ fn brick(name: &str, configure: bool) -> ExitCode {
 
 /// A client of the service the options and environment designate.
 fn client(cli: &Cli) -> Result<Client, CliError> {
-    let socket = config::socket_path(cli.socket.clone(), std::env::var_os("XDG_RUNTIME_DIR"))?;
+    let socket = config::socket_path(cli.socket.clone(), nowcast_platform::dirs().socket_path())?;
     let session = config::session(cli.session.clone(), std::process::id())?;
     Ok(Client::new(socket, session))
 }

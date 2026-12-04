@@ -11,6 +11,7 @@ hyper = { version = "1.12.0", features = ["server", "http1"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 jiff = { version = "0.2.39", default-features = false, features = ["std"] }
 jsonschema = { version = "0.60.2", default-features = false }
+nowcast-platform = { path = "../platform" }
 nowcast-traits = { path = "../traits" }
 nowcast-types = { path = "../types" }
 serde = { version = "1.0.229", features = ["derive"] }

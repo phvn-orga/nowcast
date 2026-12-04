@@ -1,6 +1,6 @@
 //! Brick declaration rules beyond the conformance suite.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use nowcast_discovery::{ManifestError, load_manifest};
 use tempfile::TempDir;
@@ -144,6 +144,7 @@ fn a_dot_relative_command_is_normalized() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn an_absolute_schema_path_is_taken_as_is() {
     let repo = Repo::new();
@@ -209,6 +210,7 @@ fn another_manifest_version_is_refused_for_its_version() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_broken_link_is_refused() {
     let repo = Repo::new();
@@ -216,9 +218,10 @@ fn a_broken_link_is_refused() {
     std::os::unix::fs::symlink(repo.root.join("missing.toml"), &link).unwrap();
     let error = load_manifest(&link).unwrap_err();
     assert!(matches!(error, ManifestError::Resolve { .. }), "{error}");
-    assert!(load_manifest(Path::new("/nonexistent/brick.toml")).is_err());
+    assert!(load_manifest(std::path::Path::new("/nonexistent/brick.toml")).is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_to_something_other_than_a_file_is_refused() {
     let repo = Repo::new();
@@ -261,6 +264,7 @@ types."t/v1" = { schema = "/dev/zero" }
     assert!(matches!(error, ManifestError::SchemaRead { .. }), "{error}");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_command_path_that_is_not_utf8_is_refused() {
     use std::os::unix::ffi::OsStrExt as _;
@@ -289,6 +293,7 @@ run = { command = ["bin/b"] }
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_configure_command_is_optional_and_resolved_as_the_run_command() {
     let repo = Repo::new();

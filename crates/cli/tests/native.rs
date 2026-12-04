@@ -3,6 +3,9 @@
 //! a brick's program up in the service's `PATH`, and the configuration
 //! command a brick declares, which `enable` and `bricks configure` run.
 
+// The fake service listens on a Unix socket.
+#![cfg(unix)]
+
 mod common;
 
 use std::os::unix::fs::PermissionsExt;

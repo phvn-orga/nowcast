@@ -35,9 +35,9 @@
 //!   flows), the brick gets `release` and the router forgets the flow and
 //!   its last value, so that a later subscriber starts afresh. Once no flow is live and nothing is in
 //!   flight, the grace period starts; a subscription within it keeps the
-//!   brick. At its end the brick gets `shutdown`, then `SIGTERM`, then
-//!   `SIGKILL`, each after a delay, until it exits. A subscription arriving
-//!   while it stops relaunches it once it has exited.
+//!   brick. At its end the brick gets `shutdown` and the end of its input,
+//!   then `SIGTERM`, then `SIGKILL`, each after a delay, until it exits. A
+//!   subscription arriving while it stops relaunches it once it has exited.
 //! - **Crash**: a brick exiting unasked fails the subscriptions in flight,
 //!   and each of its live flows gets `flow-error`. While live flows remain, it
 //!   is relaunched after a backoff and subscribed again to each of them, which
@@ -77,6 +77,12 @@ mod config;
 mod launcher;
 mod state;
 mod supervisor;
+mod system;
+
+// The system's launching, chosen here once (see `nowcast_platform`).
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod sys;
 
 pub use config::Config;
 pub use launcher::{ProcessLauncher, SELF};

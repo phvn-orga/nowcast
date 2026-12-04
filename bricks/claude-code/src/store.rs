@@ -2,23 +2,17 @@
 //! the transcripts do not hold outlives the service: see [`crate::state`] for
 //! what a file holds.
 
-use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-/// Where the files go, under the state directory.
-const SUBDIR: &str = "nowcast/bricks/claude-code/sessions";
+/// Where the files go, under nowcast's state directory.
+const SUBDIR: &str = "bricks/claude-code/sessions";
 
-/// The directory of the files: under `$XDG_STATE_HOME` when it is absolute,
-/// else under `$HOME/.local/state`; `None` without either.
-pub fn dir(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let base = match xdg_state_home.map(PathBuf::from) {
-        Some(xdg) if xdg.is_absolute() => xdg,
-        _ => PathBuf::from(home?).join(".local/state"),
-    };
-    Some(base.join(SUBDIR))
+/// The directory of the files, under nowcast's state directory `state`.
+pub fn dir(state: &Path) -> PathBuf {
+    state.join(SUBDIR)
 }
 
 /// Whether a session id can name a file: a client chooses it, so nothing
@@ -90,19 +84,11 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_directory_follows_xdg_state_home_when_absolute() {
-        let home = Some(OsString::from("/home/u"));
+    fn the_directory_is_under_the_state_directory() {
         assert_eq!(
-            dir(Some("/state".into()), home.clone()),
-            Some(PathBuf::from("/state/nowcast/bricks/claude-code/sessions"))
+            dir(Path::new("/state/nowcast")),
+            Path::new("/state/nowcast/bricks/claude-code/sessions")
         );
-        assert_eq!(
-            dir(Some("relative".into()), home.clone()),
-            Some(PathBuf::from(
-                "/home/u/.local/state/nowcast/bricks/claude-code/sessions"
-            ))
-        );
-        assert_eq!(dir(None, None), None);
     }
 
     #[test]

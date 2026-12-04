@@ -14,12 +14,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use nowcast_codec::{CodecError, read_service, write_brick};
+use nowcast_platform::{Connection, SystemConnection};
 use nowcast_test_brick::wire::Reply;
 use nowcast_test_brick::{CONFIG_STATUS, CONTROL_VAR, CRASH_STATUS, MODE_VAR, Mode};
 use nowcast_types::ServiceMessage;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
-use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::brick::{Brick, Effect};
@@ -78,9 +77,9 @@ fn log(message: impl Display) {
 /// control socket, until an effect ends the process. Returns its status.
 async fn run(config: Config) -> i32 {
     let (mut commands, mut replies) = match &config.control {
-        Some(path) => match UnixStream::connect(path).await {
+        Some(path) => match SystemConnection::connect(path).await {
             Ok(stream) => {
-                let (reader, writer) = stream.into_split();
+                let (reader, writer) = tokio::io::split(stream);
                 (Some(read_lines(reader)), Some(writer))
             }
             Err(e) => {
@@ -162,7 +161,7 @@ fn read_service_messages() -> UnboundedReceiver<Result<ServiceMessage, CodecErro
 
 /// Reads the control lines on their own task. The channel closes at the end
 /// of the connection, or after an error.
-fn read_lines(reader: OwnedReadHalf) -> UnboundedReceiver<String> {
+fn read_lines(reader: ReadHalf<SystemConnection>) -> UnboundedReceiver<String> {
     let (tx, rx) = unbounded_channel();
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
@@ -193,7 +192,10 @@ async fn recv_line(commands: &mut Option<UnboundedReceiver<String>>) -> Option<S
     }
 }
 
-async fn write_reply(writer: &mut OwnedWriteHalf, reply: &Reply) -> std::io::Result<()> {
+async fn write_reply(
+    writer: &mut WriteHalf<SystemConnection>,
+    reply: &Reply,
+) -> std::io::Result<()> {
     let mut line = serde_json::to_vec(reply).map_err(std::io::Error::other)?;
     line.push(b'\n');
     writer.write_all(&line).await?;

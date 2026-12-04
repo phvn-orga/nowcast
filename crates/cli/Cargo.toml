@@ -22,6 +22,7 @@ nowcast-brick-forge = { path = "../../bricks/forge" }
 nowcast-brick-system = { path = "../../bricks/system" }
 nowcast-daemon = { path = "../daemon" }
 nowcast-discovery = { path = "../discovery" }
+nowcast-platform = { path = "../platform" }
 nowcast-supervisor = { path = "../supervisor" }
 nowcast-traits = { path = "../traits" }
 nowcast-types = { path = "../types" }
@@ -32,6 +33,8 @@ tokio = { version = "1.54.1", features = ["rt", "net", "time", "io-util", "macro
 [dev-dependencies]
 nowcast-conformance = { path = "../conformance" }
 hyper = { version = "1.12.0", features = ["server", "http1"] }
-rustix = { version = "1.1.6", features = ["fs", "pty"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt", "net", "time", "io-util", "macros", "sync", "process"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1.6", features = ["fs", "pty"] }

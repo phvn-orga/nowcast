@@ -15,7 +15,10 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct AnchorProcess {
     /// In the brick's pid namespace.
     pub pid: u32,
-    /// Start time since boot, in clock ticks (`/proc/<pid>/stat`, field 22).
+    /// The process's start instant, in the system's own unit: on Linux, clock
+    /// ticks since boot (`/proc/<pid>/stat`, field 22); on Windows, its
+    /// creation time in 100 ns units since 1601 (`GetProcessTimes`). Only
+    /// compared to an instant read by the same source on the same system.
     pub start: u64,
 }
 

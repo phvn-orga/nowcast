@@ -18,42 +18,43 @@
 //! Logs go to stderr, which the journal collects under systemd. `NOWCAST_LOG`
 //! sets the filter, in `tracing_subscriber::EnvFilter` syntax, `info` by
 //! default.
+//!
+//! What depends on the system (the socket passed, the stop requests, the
+//! idle exit, the logs) goes through the `Host` trait of `host.rs`,
+//! implemented once per system.
 
-mod socket;
+mod host;
 
-/// The systemd user unit holding the service's socket, as `nowcast setup`
-/// writes it.
-pub const SOCKET_UNIT: &str = include_str!("../systemd/nowcast.socket");
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod sys;
 
-/// The systemd user unit running the service, with `@NOWCAST@` in place of
-/// the binary's path.
-pub const SERVICE_UNIT: &str = include_str!("../systemd/nowcast.service");
+/// What the running system's service manager needs from the binary: on
+/// Linux, the systemd user units `SOCKET_UNIT` and `SERVICE_UNIT`.
+// Empty on Windows until its scheduled task is written.
+#[allow(unused_imports)]
+pub use sys::units::*;
 
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs::File;
-use std::io::IsTerminal;
-use std::os::fd::AsFd;
-use std::os::unix::fs::MetadataExt;
+use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use nowcast_discovery::{
-    DiscoveryConfig, FsDiscovery, NativeFiles, native_dir_from_env, refresh_natives,
-};
+use nowcast_discovery::{DiscoveryConfig, FsDiscovery, NativeFiles, refresh_natives};
 use nowcast_identity::PeerIdentity;
+use nowcast_platform::{Dirs, ServiceSocket};
 use nowcast_router::FlowRouter;
 use nowcast_server::Server;
 use nowcast_sessions::SessionRegistry;
 use nowcast_supervisor::{BrickSupervisor, Config, ProcessLauncher};
 use nowcast_traits::Discovery;
-use tokio::net::UnixListener;
-use tokio::signal::unix::{SignalKind, signal};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
-use crate::socket::Socket;
+use crate::host::{Host, Logs};
+use crate::sys::System;
 
 /// Worker threads of the runtime: enough that one blocked task does not
 /// stall the others, few enough for a mostly idle service.
@@ -77,7 +78,7 @@ type Supervisor = BrickSupervisor<FsDiscovery, ProcessLauncher, FlowRouter>;
 /// Runs the service until it is stopped or idle, and returns its exit status.
 ///
 /// `natives` are the native bricks the binary embeds: those written once
-/// under `$XDG_DATA_HOME/nowcast/bricks/` are rewritten to match them before
+/// in the native bricks directory are rewritten to match them before
 /// the bricks directory is read.
 ///
 /// Reads the environment and edits it while taking the socket: call it from
@@ -93,17 +94,16 @@ pub fn run(natives: &[NativeFiles]) -> ExitCode {
     };
     // Before the runtime starts any thread: taking the socket edits the
     // environment.
-    let socket = match socket::open() {
-        Ok(socket) => socket,
+    let dirs = nowcast_platform::dirs();
+    let (socket, inherited) = match open(dirs) {
+        Ok(opened) => opened,
         Err(e) => {
             tracing::error!("cannot open the socket: {e}");
             return ExitCode::FAILURE;
         }
     };
-    // Exiting is safe only when systemd holds the socket and starts the
-    // daemon again: a daemon started by hand runs until stopped, unless
-    // told otherwise.
-    let idle = idle.or(socket.bound.is_none().then_some(IDLE_TIMEOUT));
+    // A delay set applies whatever the system says.
+    let idle = idle.or(System::exits_when_idle(inherited).then_some(IDLE_TIMEOUT));
     match idle {
         Some(idle) => tracing::info!("exits after {idle:?} with no connection and no subscription"),
         None => tracing::info!("runs until stopped"),
@@ -113,7 +113,7 @@ pub fn run(natives: &[NativeFiles]) -> ExitCode {
         .enable_all()
         .build();
     let result = match runtime {
-        Ok(runtime) => runtime.block_on(serve(socket, idle, natives)),
+        Ok(runtime) => runtime.block_on(serve(socket, idle, natives, dirs)),
         Err(e) => Err(format!("cannot start the runtime: {e}").into()),
     };
     match result {
@@ -123,6 +123,21 @@ pub fn run(natives: &[NativeFiles]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Takes the socket the service manager passed, or binds the default one of
+/// `dirs`, where the command line tool looks too. The flag tells whether the
+/// socket was passed.
+///
+/// Edits the environment: call it before any other thread starts.
+fn open(dirs: &dyn Dirs) -> io::Result<(ServiceSocket, bool)> {
+    if let Some(socket) = System::inherited_socket()? {
+        return Ok((socket, true));
+    }
+    let path = dirs.socket_path()?;
+    let socket = ServiceSocket::bind(&path)?;
+    tracing::info!("listening on {}", path.display());
+    Ok((socket, false))
 }
 
 /// The idle delay [`IDLE_VAR`] sets, `None` when unset or empty.
@@ -148,53 +163,34 @@ fn init_logging() {
         .with_default_directive(LevelFilter::INFO.into())
         .with_env_var("NOWCAST_LOG")
         .from_env_lossy();
+    let Logs::Stderr { stamped } = System::logs();
     let logs = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal());
-    // The journal stamps each line itself.
-    if stderr_is_journal() {
+    if stamped {
         logs.without_time().init();
     } else {
         logs.init();
     }
 }
 
-/// Whether stderr is connected to the journal: systemd then sets
-/// `JOURNAL_STREAM` to its `<device>:<inode>`. Comparing them tells the
-/// journal apart from a variable inherited by a process started from a shell.
-fn stderr_is_journal() -> bool {
-    let Some(stream) = std::env::var_os("JOURNAL_STREAM") else {
-        return false;
-    };
-    let stderr = std::io::stderr().as_fd().try_clone_to_owned();
-    let Ok(metadata) = stderr.map(File::from).and_then(|file| file.metadata()) else {
-        return false;
-    };
-    stream.to_str() == Some(format!("{}:{}", metadata.dev(), metadata.ino()).as_str())
-}
-
 async fn serve(
-    socket: Socket,
+    socket: ServiceSocket,
     idle: Option<Duration>,
     natives: &[NativeFiles],
+    dirs: &dyn Dirs,
 ) -> Result<(), Box<dyn Error>> {
     // Dropped last, when `serve` returns, whether it succeeds or fails.
-    let Socket {
-        listener,
-        bound: _bound,
-    } = socket;
-    listener.set_nonblocking(true)?;
-    let listener = UnixListener::from_std(listener)?;
-    // Registered before serving, so that a signal is never missed.
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
+    let (listener, _bound) = socket.listen()?;
+    // Registered before serving, so that a stop request is never missed.
+    let stop = System::stop_requests()?;
 
-    match native_dir_from_env() {
+    match dirs.native_dir() {
         Ok(dir) => refresh_natives(&dir, natives),
         Err(e) => tracing::warn!("native bricks left as is: {e}"),
     }
-    let config = DiscoveryConfig::from_env()?;
+    let config = DiscoveryConfig::from_dirs(dirs)?;
     let discovery = Arc::new(
         FsDiscovery::start(config).map_err(|e| format!("cannot start the discovery: {e}"))?,
     );
@@ -224,12 +220,11 @@ async fn serve(
 
     tokio::select! {
         () = serving => {}
-        _ = terminate.recv() => tracing::info!("SIGTERM received, stopping"),
-        _ = interrupt.recv() => tracing::info!("SIGINT received, stopping"),
+        () = stop => {}
     }
     // The server is dropped by now, and every connection closed with it: no
-    // subscription can launch a brick any more. A signal arriving from here
-    // on changes nothing, the stop being bounded.
+    // subscription can launch a brick any more. A stop request arriving from
+    // here on changes nothing, the stop being bounded.
     let bound = delays.terminate_after + delays.kill_after + STOP_MARGIN;
     if tokio::time::timeout(bound, supervisor.shutdown())
         .await

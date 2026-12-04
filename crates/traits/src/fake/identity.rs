@@ -1,14 +1,13 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::io;
-use std::os::fd::BorrowedFd;
 use std::sync::Mutex;
 
 use tokio::sync::watch;
 
 use nowcast_types::AnchorProcess;
 
-use crate::{Anchor, AnchorId, Identity};
+use crate::{Anchor, AnchorId, Identity, PeerSocket};
 
 /// Answers every connection with the anchor the test set, `AnchorId(1)` with no
 /// kind and process 1 by default.
@@ -49,7 +48,7 @@ impl FakeIdentity {
 }
 
 impl Identity for FakeIdentity {
-    fn identify(&self, _socket: BorrowedFd<'_>) -> io::Result<Anchor> {
+    fn identify(&self, _socket: PeerSocket<'_>) -> io::Result<Anchor> {
         Ok(self.anchor.lock().unwrap().clone())
     }
 

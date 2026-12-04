@@ -148,6 +148,15 @@ fn assert_quiet(brick: &mut FakeBrick) {
     assert_eq!(brick.from_service.try_recv(), Err(TryRecvError::Empty));
 }
 
+/// Nothing more comes, and the brick's input is closed: what follows
+/// `shutdown`.
+fn assert_input_closed(brick: &mut FakeBrick) {
+    assert_eq!(
+        brick.from_service.try_recv(),
+        Err(TryRecvError::Disconnected)
+    );
+}
+
 /// Takes the next `subscribe`, expected for `id`, and returns its `req`.
 async fn subscribe_req(brick: &mut FakeBrick, id: &str) -> RequestId {
     match recv(brick).await {
@@ -282,7 +291,7 @@ async fn a_subscription_while_the_brick_stops_relaunches_it_once_it_exits() {
     let b = world.resolve("b");
     // The stopping brick is not reused, and not doubled.
     settle().await;
-    assert_quiet(&mut brick);
+    assert_input_closed(&mut brick);
     assert!(world.launcher.try_next().is_none());
     drop(brick);
     let mut brick = world.ready().await;
@@ -735,6 +744,7 @@ async fn shutdown_sends_shutdown_then_sigterm_then_sigkill_with_the_delays() {
 
     assert_eq!(recv(&mut brick).await, ServiceMessage::Shutdown);
     flow_ended(&mut stream, "a").await;
+    assert_input_closed(&mut brick);
     assert_eq!(world.router.subscribers(&qualified("a")), 0);
     assert_eq!(brick.signals.try_recv(), Err(TryRecvError::Empty));
     assert_eq!(signal(&mut brick).await, Signal::Term);
@@ -793,7 +803,7 @@ async fn shutdown_during_a_start_stops_the_brick_and_fails_its_subscriptions() {
     // A `ready` arriving now is too late to bring anything back.
     brick.to_service.send(BrickMessage::Ready).unwrap();
     settle().await;
-    assert_quiet(&mut brick);
+    assert_input_closed(&mut brick);
     assert_eq!(signal(&mut brick).await, Signal::Term);
     drop(brick);
     timeout(LONG, stopping).await.unwrap().unwrap();
@@ -845,7 +855,7 @@ async fn shutdown_while_a_brick_stops_goes_on_from_its_current_step() {
     assert_eq!(queued.await.unwrap(), Err(unavailable()));
     assert_eq!(signal(&mut brick).await, Signal::Term);
     assert_eq!(since_shutdown.elapsed(), world.config.terminate_after);
-    assert_quiet(&mut brick);
+    assert_input_closed(&mut brick);
     drop(brick);
     timeout(LONG, stopping).await.unwrap().unwrap();
     world.no_launch_within(LONG).await;

@@ -2,18 +2,16 @@
 //! rates compare two readings, so the sampler keeps the previous one.
 
 use std::collections::HashMap;
-use std::fs;
 use std::net::Ipv4Addr;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use crate::probe::{self, Ping, Window};
-use crate::{disk, gpu, net, pressure, sensors};
-
-/// Where distributions keep `pci.ids`, relative to the root.
-const PCI_IDS: [&str; 2] = ["usr/share/hwdata/pci.ids", "usr/share/misc/pci.ids"];
+use crate::probe::{self, Window};
+use crate::sources::{
+    Disk, DiskCounters, Gpu, Interface, InterfaceCounters, Ping, Pressure, Sources, Stall, Vendor,
+    Wifi,
+};
 
 /// The shortest time between two probe samples. A `refresh` between two
 /// regular samples reuses the last figures, so that the probes' window keeps
@@ -23,18 +21,15 @@ const PROBE_EVERY: Duration = Duration::from_millis(1750);
 /// The counters of the previous reading.
 struct Previous {
     at: Instant,
-    disks: HashMap<String, disk::Counters>,
-    interfaces: HashMap<String, net::Counters>,
+    disks: HashMap<String, DiskCounters>,
+    interfaces: HashMap<String, InterfaceCounters>,
 }
 
-pub struct Sampler {
-    root: PathBuf,
+pub struct Sampler<S> {
+    sources: S,
     /// `None` when `sysinfo` cannot start: the CPU and memory are absent.
     system: Option<sysinfo::System>,
     previous: Option<Previous>,
-    /// GPU names by PCI address, looked up once in `pci.ids`.
-    names: HashMap<String, Option<String>>,
-    pci_ids: Option<Option<String>>,
     gateway: Option<Ipv4Addr>,
     gateway_window: Window,
     internet_window: Window,
@@ -44,15 +39,13 @@ pub struct Sampler {
     probes: Option<Value>,
 }
 
-impl Sampler {
-    /// A sampler of the machine whose `/proc` and `/sys` are under `root`.
-    pub fn new(root: &Path) -> Self {
+impl<S: Sources + 'static> Sampler<S> {
+    /// A sampler of the machine `sources` read.
+    pub fn new(sources: S) -> Self {
         Self {
-            root: root.to_owned(),
+            sources,
             system: sysinfo::System::new().ok(),
             previous: None,
-            names: HashMap::new(),
-            pci_ids: None,
             gateway: None,
             gateway_window: Window::default(),
             internet_window: Window::default(),
@@ -71,9 +64,9 @@ impl Sampler {
         self.previous = Some(self.counters().2);
     }
 
-    fn counters(&self) -> (Vec<disk::Disk>, Vec<net::Interface>, Previous) {
-        let disks = disk::disks(&self.root);
-        let interfaces = net::interfaces(&self.root);
+    fn counters(&self) -> (Vec<Disk>, Vec<Interface>, Previous) {
+        let disks = self.sources.disks();
+        let interfaces = self.sources.interfaces();
         let previous = Previous {
             at: Instant::now(),
             disks: disks.iter().map(|d| (d.name.clone(), d.counters)).collect(),
@@ -90,7 +83,7 @@ impl Sampler {
     /// `nvidia-smi`'s 1.5 s.
     pub async fn sample(&mut self) -> Value {
         let mut detail = Map::new();
-        let sensors = sensors::list(&self.root);
+        let sensors = self.sources.sensors();
         detail.insert("cpu".into(), self.cpu(&sensors));
         detail.insert("memory".into(), self.memory());
 
@@ -100,17 +93,11 @@ impl Sampler {
             .as_ref()
             .map(|p| self.previous.as_ref().unwrap().at.duration_since(p.at));
 
-        let cards = gpu::cards(&self.root);
-        let nvidia = async {
-            if gpu::wants_nvidia_smi(&cards) {
-                gpu::run_nvidia_smi().await
-            } else {
-                None
-            }
-        };
+        let cards = self.sources.cards();
+        let nvidia = S::nvidia(&cards);
         let wifi = futures::future::join_all(interfaces.iter().map(|i| async {
             match i.index {
-                Some(index) if i.wifi && i.link == "up" => net::wifi(index).await,
+                Some(index) if i.wifi && i.link == "up" => S::wifi(index).await,
                 _ => None,
             }
         }));
@@ -118,10 +105,7 @@ impl Sampler {
 
         let gpus: Vec<Value> = cards
             .iter()
-            .map(|card| {
-                let name = self.name(card);
-                gpu::entry(card, name.as_deref(), &sensors, nvidia.as_ref())
-            })
+            .map(|card| gpu_entry(&self.sources.gpu(card, &sensors, nvidia.as_ref())))
             .collect();
         detail.insert("gpus".into(), Value::Array(gpus));
 
@@ -129,10 +113,7 @@ impl Sampler {
             .iter()
             .map(|d| {
                 let before = previous.as_ref().and_then(|p| p.disks.get(&d.name));
-                let temp = d
-                    .device
-                    .as_deref()
-                    .and_then(|device| sensors::of_device(&sensors, device, "Composite"));
+                let temp = self.sources.disk_temp(&sensors, d);
                 disk_entry(d, before.zip(elapsed), temp)
             })
             .collect();
@@ -154,13 +135,13 @@ impl Sampler {
         }
         detail.insert("network".into(), Value::Object(network));
 
-        if let Some(pressure) = pressure::read(&self.root) {
-            detail.insert("pressure".into(), pressure);
+        if let Some(pressure) = self.sources.pressure() {
+            detail.insert("pressure".into(), pressure_entry(&pressure));
         }
         Value::Object(detail)
     }
 
-    fn cpu(&mut self, sensors: &[sensors::Sensor]) -> Value {
+    fn cpu(&mut self, sensors: &S::Sensors) -> Value {
         let mut cpu = Map::new();
         if let Some(system) = &mut self.system {
             system.refresh_cpu_usage();
@@ -175,7 +156,7 @@ impl Sampler {
                 json!([two(load.one), two(load.five), two(load.fifteen)]),
             );
         }
-        if let Some(temp) = sensors::cpu(sensors) {
+        if let Some(temp) = self.sources.cpu_temp(sensors) {
             cpu.insert("temp_c".into(), json!(temp));
         }
         Value::Object(cpu)
@@ -195,36 +176,13 @@ impl Sampler {
     }
 
     fn filesystems(&self) -> Value {
-        let Ok(mountinfo) = fs::read_to_string(self.root.join("proc/self/mountinfo")) else {
-            return json!([]);
-        };
-        let entries: Vec<Value> = disk::parse_mountinfo(&mountinfo)
+        let entries: Vec<Value> = self
+            .sources
+            .filesystems()
             .into_iter()
-            .filter_map(|m| {
-                let path = self.root.join(m.point.trim_start_matches('/'));
-                let (total, available) = disk::space(&path)?;
-                Some(json!({ "mount": m.point, "total_mib": total, "available_mib": available }))
-            })
+            .map(|f| json!({ "mount": f.mount, "total_mib": f.total_mib, "available_mib": f.available_mib }))
             .collect();
         Value::Array(entries)
-    }
-
-    fn name(&mut self, card: &gpu::Card) -> Option<String> {
-        if let Some(name) = self.names.get(&card.id) {
-            return name.clone();
-        }
-        let root = &self.root;
-        let pci_ids = self.pci_ids.get_or_insert_with(|| {
-            PCI_IDS
-                .iter()
-                .find_map(|p| fs::read_to_string(root.join(p)).ok())
-        });
-        let name = card
-            .device
-            .zip(pci_ids.as_deref())
-            .and_then(|(device, ids)| gpu::name_in(ids, card.vendor, device));
-        self.names.insert(card.id.clone(), name.clone());
-        name
     }
 
     /// The probes' figures: the last ones within [`PROBE_EVERY`] of the
@@ -242,15 +200,14 @@ impl Sampler {
     /// Pings the gateway and the internet hosts together. `None` when the
     /// machine does not permit unprivileged ICMP.
     async fn run_probes(&mut self) -> Option<Value> {
-        let route = fs::read_to_string(self.root.join("proc/net/route")).unwrap_or_default();
-        let gateway = probe::gateway(&route);
+        let gateway = self.sources.gateway();
         if gateway != self.gateway {
             self.gateway = gateway;
             self.gateway_window.clear();
         }
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
-        let ping = |target: Ipv4Addr| tokio::task::spawn_blocking(move || probe::ping(target, seq));
+        let ping = |target: Ipv4Addr| tokio::task::spawn_blocking(move || S::ping(target, seq));
         let to_gateway = gateway.map(ping);
         let to_internet: Vec<_> = probe::INTERNET.into_iter().map(ping).collect();
         let gateway_ping = match to_gateway {
@@ -311,11 +268,7 @@ fn kib_s(bytes: u64, elapsed: Duration) -> i64 {
 }
 
 /// A disk's entry. Rates need the previous counters and the time since.
-fn disk_entry(
-    disk: &disk::Disk,
-    before: Option<(&disk::Counters, Duration)>,
-    temp: Option<i64>,
-) -> Value {
+fn disk_entry(disk: &Disk, before: Option<(&DiskCounters, Duration)>, temp: Option<i64>) -> Value {
     let mut entry = Map::new();
     entry.insert("name".into(), json!(disk.name));
     if let Some((before, elapsed)) = before.filter(|(_, e)| !e.is_zero()) {
@@ -347,9 +300,9 @@ fn disk_entry(
 
 /// An interface's entry. Rates and counts need the previous counters.
 fn interface_entry(
-    interface: &net::Interface,
-    before: Option<(&net::Counters, Duration)>,
-    wifi: Option<net::Wifi>,
+    interface: &Interface,
+    before: Option<(&InterfaceCounters, Duration)>,
+    wifi: Option<Wifi>,
 ) -> Value {
     let mut entry = Map::new();
     entry.insert("name".into(), json!(interface.name));
@@ -392,14 +345,73 @@ fn interface_entry(
     Value::Object(entry)
 }
 
+/// A card's entry. An asleep card is marked `suspended` and has no
+/// measures.
+pub(crate) fn gpu_entry(gpu: &Gpu) -> Value {
+    let mut entry = Map::new();
+    entry.insert("id".into(), json!(gpu.id));
+    let vendor = match gpu.vendor {
+        Vendor::Amd => "amd",
+        Vendor::Nvidia => "nvidia",
+        Vendor::Intel => "intel",
+        Vendor::Other => "other",
+    };
+    entry.insert("vendor".into(), json!(vendor));
+    if let Some(name) = &gpu.name {
+        entry.insert("name".into(), json!(name));
+    }
+    if gpu.suspended {
+        entry.insert("suspended".into(), json!(true));
+        return Value::Object(entry);
+    }
+    for (key, value) in [
+        ("usage", gpu.usage),
+        ("temp_c", gpu.temp_c),
+        ("vram_used_mib", gpu.vram_used_mib),
+        ("vram_total_mib", gpu.vram_total_mib),
+        ("gtt_used_mib", gpu.gtt_used_mib),
+        ("gtt_total_mib", gpu.gtt_total_mib),
+    ] {
+        if let Some(value) = value {
+            entry.insert(key.into(), json!(value));
+        }
+    }
+    Value::Object(entry)
+}
+
+/// The `pressure` object: each resource the system reports, with the figures
+/// it has.
+pub(crate) fn pressure_entry(pressure: &Pressure) -> Value {
+    let stall = |stall: &Stall| {
+        let mut figures = Map::new();
+        for (key, value) in [("some", stall.some), ("full", stall.full)] {
+            if let Some(value) = value {
+                figures.insert(key.into(), json!(value));
+            }
+        }
+        Value::Object(figures)
+    };
+    let mut entry = Map::new();
+    for (resource, figures) in [
+        ("cpu", &pressure.cpu),
+        ("memory", &pressure.memory),
+        ("io", &pressure.io),
+    ] {
+        if let Some(figures) = figures {
+            entry.insert(resource.into(), stall(figures));
+        }
+    }
+    Value::Object(entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn disk(read: u64, write: u64, ticks: u64) -> disk::Disk {
-        disk::Disk {
+    fn disk(read: u64, write: u64, ticks: u64) -> Disk {
+        Disk {
             name: "nvme0n1".into(),
-            counters: disk::Counters {
+            counters: DiskCounters {
                 read_sectors: read,
                 write_sectors: write,
                 io_ticks: ticks,
@@ -433,25 +445,25 @@ mod tests {
 
     #[test]
     fn interface_rates_counts_and_wifi() {
-        let interface = net::Interface {
+        let interface = Interface {
             name: "wlp99s0".into(),
             wifi: true,
             link: "up".into(),
             index: Some(3),
-            counters: Some(net::Counters {
+            counters: Some(InterfaceCounters {
                 rx_bytes: 2048 * 2 + 100,
                 tx_bytes: 1024 + 100,
                 errors: 5,
                 dropped: 1,
             }),
         };
-        let before = net::Counters {
+        let before = InterfaceCounters {
             rx_bytes: 100,
             tx_bytes: 100,
             errors: 5,
             dropped: 0,
         };
-        let wifi = net::Wifi {
+        let wifi = Wifi {
             signal_dbm: Some(-37),
             rx_mbit_s: None,
             tx_mbit_s: Some(287),
@@ -472,14 +484,14 @@ mod tests {
 
     #[test]
     fn a_counter_that_went_back_reads_as_zero() {
-        let interface = net::Interface {
+        let interface = Interface {
             name: "eno1".into(),
             wifi: false,
             link: "down".into(),
             index: None,
-            counters: Some(net::Counters::default()),
+            counters: Some(InterfaceCounters::default()),
         };
-        let before = net::Counters {
+        let before = InterfaceCounters {
             rx_bytes: 5000,
             tx_bytes: 5000,
             errors: 3,

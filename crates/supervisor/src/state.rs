@@ -91,7 +91,8 @@ pub(crate) enum Stop {
 /// A running process: from its launch to its exit.
 struct Process {
     declaration: Arc<BrickDeclaration>,
-    to_brick: UnboundedSender<ServiceMessage>,
+    /// The brick's input, `None` once closed by the stop.
+    to_brick: Option<UnboundedSender<ServiceMessage>>,
     signals: Box<dyn BrickProcess>,
 }
 
@@ -274,7 +275,7 @@ impl State {
     ) {
         let process = Process {
             declaration,
-            to_brick,
+            to_brick: Some(to_brick),
             signals,
         };
         self.with(brick, router, |b, _| b.launched(generation, process));
@@ -487,11 +488,11 @@ impl Brick {
             .any(|r| matches!(r, Request::Client(_)))
     }
 
-    /// Sends to the process, if one runs. A send fails only once the process
-    /// is going away, which its exit reports.
+    /// Sends to the process, if one runs and its input is open. A send fails
+    /// only once the process is going away, which its exit reports.
     fn send(&self, msg: ServiceMessage) {
-        if let Some(process) = &self.process {
-            let _ = process.to_brick.send(msg);
+        if let Some(to_brick) = self.process.as_ref().and_then(|p| p.to_brick.as_ref()) {
+            let _ = to_brick.send(msg);
         }
     }
 
@@ -543,8 +544,13 @@ impl Brick {
         });
     }
 
+    /// Sends `shutdown`, then closes the brick's input: a brick that misses
+    /// `shutdown` stops on the end of its input.
     fn stop(&mut self, ctx: &mut Ctx<'_>) {
         self.send(ServiceMessage::Shutdown);
+        if let Some(process) = &mut self.process {
+            process.to_brick = None;
+        }
         self.enter(Phase::Stopping(Stop::Shutdown), ctx);
     }
 
@@ -997,6 +1003,7 @@ mod tests {
     use nowcast_traits::fake::{FakeBrick, FakeLauncher, FakeRouter, Signal};
     use nowcast_traits::{AnchorId, BrickLauncher};
     use nowcast_types::StreamEvent;
+    use tokio::sync::mpsc::error::TryRecvError;
 
     use super::*;
 
@@ -1144,6 +1151,11 @@ mod tests {
 
         f.fire(&grace);
         assert_eq!(brick.from_service.try_recv(), Ok(ServiceMessage::Shutdown));
+        // Then the end of its input.
+        assert_eq!(
+            brick.from_service.try_recv(),
+            Err(TryRecvError::Disconnected)
+        );
         assert_eq!(f.phase(), Phase::Stopping(Stop::Shutdown));
         let (after, term) = f.phase_timer();
         assert_eq!(after, config.terminate_after);

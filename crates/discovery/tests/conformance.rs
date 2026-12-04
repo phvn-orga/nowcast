@@ -1,10 +1,14 @@
 //! The contract's conformance suites for sections 1, 2 and 5.
 
+// The suites link bricks and follow the XDG directories, on Linux only so far.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 
 use nowcast_conformance::discovery::{Dirs, DiscoverySubject};
 use nowcast_conformance::manifest::ManifestSubject;
-use nowcast_discovery::{DiscoveryConfig, FsDiscovery, bricks_dir, clients_dir, load_manifest};
+use nowcast_discovery::{DiscoveryConfig, FsDiscovery, load_manifest};
+use nowcast_platform::xdg::{bricks_dir, clients_dir};
 use nowcast_traits::BrickDeclaration;
 
 struct Subject;

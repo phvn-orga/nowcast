@@ -15,8 +15,8 @@ use hyper::body::Incoming;
 use hyper::header::{ACCEPT, CONTENT_TYPE, HOST};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use nowcast_platform::{Connection, SystemConnection};
 use serde_json::{Value, json};
-use tokio::net::UnixStream;
 
 use crate::config::Declaration;
 use crate::error::CliError;
@@ -104,7 +104,7 @@ impl Client {
     pub async fn status(&self) -> Result<Option<Value>, CliError> {
         // Tried apart from the request, so that a stopped service is told
         // from a broken one by the error's kind rather than its text.
-        if let Err(e) = UnixStream::connect(&self.socket).await
+        if let Err(e) = SystemConnection::connect(&self.socket).await
             && matches!(
                 e.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
@@ -131,7 +131,7 @@ impl Client {
         body: Option<Value>,
         headers: &[(&str, &str)],
     ) -> Result<Response<Incoming>, CliError> {
-        let stream = UnixStream::connect(&self.socket)
+        let stream = SystemConnection::connect(&self.socket)
             .await
             .map_err(|e| self.unreachable(e))?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -475,6 +475,7 @@ mod tests {
     }
 
     /// A service that accepts connections and never answers.
+    #[cfg(unix)]
     fn stuck_service() -> (tempfile::TempDir, Client) {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("nowcast.sock");
@@ -494,6 +495,7 @@ mod tests {
         (dir, client)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_stuck_service_times_out() {
         let (_dir, client) = stuck_service();
@@ -508,6 +510,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_stream_that_never_opens_times_out() {
         let (_dir, client) = stuck_service();
