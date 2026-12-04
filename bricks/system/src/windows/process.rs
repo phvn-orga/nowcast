@@ -121,6 +121,11 @@ fn read(pid: u32) -> Option<Reading> {
         return None;
     }
     let ticks = |t: &FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    // A process that exited stays open while a handle holds it, as the
+    // service holds an anchor: it is gone all the same.
+    if ticks(&times[1]) != 0 {
+        return None;
+    }
     let mut memory = PROCESS_MEMORY_COUNTERS_EX2 {
         cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
         ..Default::default()
@@ -226,6 +231,14 @@ mod tests {
         };
         assert_eq!(system.tree(other), None);
         assert!(system.tree(me()).is_some());
+    }
+
+    #[test]
+    fn a_process_that_exited_reads_as_gone_while_a_handle_holds_it() {
+        let mut child = Command::new("cmd").args(["/c", "exit"]).spawn().unwrap();
+        // `child` keeps its handle open until it is dropped.
+        child.wait().unwrap();
+        assert_eq!(read(child.id()), None);
     }
 
     #[test]

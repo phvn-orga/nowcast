@@ -193,10 +193,10 @@ pub struct ServiceSocket {
 
 impl ServiceSocket {
     /// Binds `path` in a directory only the user can enter, created if
-    /// missing, and refused if another user owns it. The socket file inherits the directory's access list, and
-    /// Windows asks for write access to it to connect. The file is removed
-    /// once the [`BoundFile`] that [`ServiceSocket::listen`] returns is
-    /// dropped.
+    /// missing, and refused if another user owns it. The socket file
+    /// inherits the directory's access list, and Windows asks for write
+    /// access to it to connect. The file is removed once the [`BoundFile`]
+    /// that [`ServiceSocket::listen`] returns is dropped.
     pub fn bind(path: &Path) -> io::Result<Self> {
         check_length(path)?;
         let dir = path.parent().expect("the socket path has a directory");
