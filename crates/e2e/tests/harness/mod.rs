@@ -9,17 +9,25 @@
 //! a tool started by the test anchors on itself even when the test runs under
 //! a real agent, and one kind, `agent`, matches [`Agent`], the stand-in for
 //! an agent whose hooks run the tool.
+//!
+//! What differs between the systems (where the service keeps its files and
+//! its socket, how a client finds the socket, the shell) is in the `sys`
+//! module, one per system.
 
 #![allow(dead_code)]
 
+// The running system's side of the harness, chosen here once.
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod sys;
+
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use nowcast_platform::{Connection, Dirs, SystemConnection};
 use nowcast_test_brick::{CONTROL_VAR, Control, ControlledBrick, MODE_VAR, Mode};
 use nowcast_types::ServiceMessage;
 use serde_json::Value;
@@ -74,9 +82,11 @@ pub async fn wait_for<T>(what: &str, mut check: impl AsyncFnMut() -> Option<T>) 
 
 /// One daemon with the test brick activated.
 pub struct Service {
-    root: TempDir,
-    control: Control,
+    // Dropped in this order: the daemon, then what it uses, its directory
+    // last, which Windows does not remove while a file in it is open.
     daemon: Child,
+    control: Control,
+    root: TempDir,
 }
 
 impl Service {
@@ -88,11 +98,12 @@ impl Service {
     pub async fn start_with(mode: Mode) -> Self {
         binaries();
         let root = TempDir::new().unwrap();
-        let config = root.path().join("config/nowcast");
+        let config = sys::config_dir(root.path());
 
         let bricks = config.join("bricks");
         fs::create_dir_all(&bricks).unwrap();
-        std::os::unix::fs::symlink(nowcast_test_brick::manifest(), bricks.join("probe.toml"))
+        nowcast_platform::dirs()
+            .link(&nowcast_test_brick::manifest(), &bricks.join("probe.toml"))
             .unwrap();
 
         let clients = config.join("clients");
@@ -101,27 +112,20 @@ impl Service {
             let name = file.strip_suffix(".toml").unwrap();
             fs::write(clients.join(file), kind(name, None)).unwrap();
         }
-        let agent = fs::canonicalize(AGENT).unwrap();
+        let agent = sys::exe_pattern(Path::new(AGENT));
         fs::write(clients.join("agent.toml"), kind("agent", Some(&agent))).unwrap();
 
-        let runtime = root.path().join("run");
-        fs::create_dir(&runtime).unwrap();
-        // As private as a real runtime directory, whatever the umask.
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+        sys::prepare(root.path());
         let control = Control::bind(root.path().join("control")).unwrap();
         let log = fs::File::create(root.path().join("daemon.log")).unwrap();
-        let daemon = Command::new(cli_binary())
+        let mut daemon = Command::new(cli_binary());
+        sys::service_env(&mut daemon, root.path());
+        let daemon = daemon
             .arg("daemon")
-            .env("XDG_RUNTIME_DIR", &runtime)
-            .env("XDG_CONFIG_HOME", root.path().join("config"))
-            .env("HOME", root.path())
             .env("PATH", path_with_test_brick())
             .env("NOWCAST_LOG", "debug")
             .env(CONTROL_VAR, control.path())
             .env(MODE_VAR, mode.as_str())
-            .env_remove("LISTEN_PID")
-            .env_remove("LISTEN_FDS")
-            .env_remove("LISTEN_FDNAMES")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
@@ -129,9 +133,9 @@ impl Service {
             .spawn()
             .unwrap();
         let mut service = Self {
-            root,
-            control,
             daemon,
+            control,
+            root,
         };
         let socket = service.socket();
         wait_for("the daemon accepts connections", async || {
@@ -139,7 +143,7 @@ impl Service {
                 service.daemon.try_wait().unwrap().is_none(),
                 "the daemon exited"
             );
-            UnixStream::connect(&socket).ok().map(drop)
+            SystemConnection::connect(&socket).await.ok().map(drop)
         })
         .await;
         service
@@ -155,35 +159,22 @@ impl Service {
     /// Runs `nowcast bricks` with `args`, in the daemon's configuration and
     /// data directories, the daemon at hand.
     pub async fn bricks(&self, args: &[&str]) -> Ran {
-        let output = Command::new(cli_binary())
-            .arg("bricks")
-            .args(args)
-            .env("XDG_CONFIG_HOME", self.root.path().join("config"))
-            .env("HOME", self.root.path())
-            .env("XDG_RUNTIME_DIR", self.runtime())
-            .env_remove("XDG_DATA_HOME")
-            .env_remove("NOWCAST_SOCKET")
-            .output()
-            .await
-            .unwrap();
+        let mut command = Command::new(cli_binary());
+        sys::bricks_env(&mut command, self.root.path());
+        let output = command.arg("bricks").args(args).output().await.unwrap();
         Ran::from(output)
     }
 
-    fn runtime(&self) -> PathBuf {
-        self.root.path().join("run")
-    }
-
     pub fn socket(&self) -> PathBuf {
-        self.runtime().join("nowcast/nowcast.sock")
+        sys::socket(self.root.path())
     }
 
-    /// The `nowcast` tool, finding the socket through `XDG_RUNTIME_DIR` as
-    /// from a shell, with no session given.
+    /// The `nowcast` tool, finding the socket as `sys::client_env` says,
+    /// with no session given.
     pub fn cli(&self) -> Command {
         let mut command = Command::new(cli_binary());
+        sys::client_env(&mut command, self.root.path());
         command
-            .env("XDG_RUNTIME_DIR", self.runtime())
-            .env_remove("NOWCAST_SOCKET")
             .env_remove("NOWCAST_SESSION")
             .stdin(Stdio::null())
             .kill_on_drop(true);
@@ -195,23 +186,19 @@ impl Service {
         Ran::from(run_to_end(self.cli().args(args)).await)
     }
 
-    /// Runs `nowcast` with `args` through `sh -c`, as typed in a terminal.
-    /// The shell outlives the tool: it stays until the [`Shell`] is dropped,
-    /// so that a test can tell the tool's anchor from its parent's.
+    /// Runs `nowcast` with `args` through the system's shell, as typed in a
+    /// terminal. The shell outlives the tool: it stays until the [`Shell`]
+    /// is dropped, so that a test can tell the tool's anchor from its
+    /// parent's.
     pub async fn run_from_shell(&self, args: &[&str]) -> (Ran, Shell) {
-        let outputs = TempDir::new_in(self.root.path()).unwrap();
-        let (out, err) = (outputs.path().join("out"), outputs.path().join("err"));
+        // Kept until the service's directory goes: the shell may still read
+        // a script from it.
+        let outputs = TempDir::new_in(self.root.path()).unwrap().keep();
+        let (out, err) = (outputs.join("out"), outputs.join("err"));
         let mut command = self.cli();
         let command = command.as_std_mut();
-        let mut shell = Command::new("sh");
+        let mut shell = sys::shell(&outputs, command.get_program(), args, &out, &err);
         shell
-            .arg("-c")
-            // The status on stdout, then wait for stdin to close.
-            .arg(r#""$0" "$@" >"$E2E_OUT" 2>"$E2E_ERR" </dev/null; echo "$?"; read -r _"#)
-            .arg(command.get_program())
-            .args(args)
-            .env("E2E_OUT", &out)
-            .env("E2E_ERR", &err)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true);
@@ -229,7 +216,7 @@ impl Service {
             .unwrap()
             .expect("the shell prints the tool's status");
         let ran = Ran {
-            status: Some(status.parse().unwrap()),
+            status: Some(status.trim().parse().unwrap()),
             stdout: fs::read_to_string(out).unwrap(),
             stderr: fs::read_to_string(err).unwrap(),
         };
@@ -260,10 +247,10 @@ impl Service {
 
     /// Starts an [`Agent`].
     pub fn agent(&self) -> Agent {
-        let mut child = Command::new(AGENT)
-            .env("XDG_RUNTIME_DIR", self.runtime())
+        let mut agent = Command::new(AGENT);
+        sys::client_env(&mut agent, self.root.path());
+        let mut child = agent
             .env("NOWCAST_SESSION", AGENT_SESSION)
-            .env_remove("NOWCAST_SOCKET")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -275,6 +262,7 @@ impl Service {
             child,
             stdin,
             stdout,
+            scratch: self.root.path().to_owned(),
         }
     }
 
@@ -289,21 +277,30 @@ impl Service {
 
 impl Drop for Service {
     fn drop(&mut self) {
-        // The daemon's log goes with a failure, in the test's own output.
-        if std::thread::panicking()
-            && let Ok(log) = fs::read_to_string(self.root.path().join("daemon.log"))
-        {
-            eprintln!("--- daemon log ---\n{log}--- end of daemon log ---");
+        // Ended and waited for, so that its logs are whole and its files
+        // closed before its directory goes.
+        if self.daemon.start_kill().is_ok() {
+            let deadline = Instant::now() + TIMEOUT;
+            while matches!(self.daemon.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(POLL);
+            }
+        }
+        // The daemon's logs go with a failure, in the test's own output.
+        if std::thread::panicking() {
+            for file in sys::logs(self.root.path()) {
+                if let Ok(log) = fs::read_to_string(&file) {
+                    let file = file.display();
+                    eprintln!("--- daemon log {file} ---\n{log}--- end of daemon log ---");
+                }
+            }
         }
     }
 }
 
-/// A client kind declaration: matching `exe`, or no process at all, which
-/// switches off an embedded kind of the same name.
-fn kind(name: &str, exe: Option<&Path>) -> String {
-    let patterns = exe
-        .map(|exe| format!("{:?}", exe.display().to_string()))
-        .unwrap_or_default();
+/// A client kind declaration: matching the pattern `exe`, or no process at
+/// all, which switches off an embedded kind of the same name.
+fn kind(name: &str, exe: Option<&str>) -> String {
+    let patterns = exe.map(|exe| format!("{exe:?}")).unwrap_or_default();
     format!("name = {name:?}\ndescription = \"End-to-end tests\"\n\n[anchor]\nexe = [{patterns}]\n")
 }
 
@@ -416,6 +413,9 @@ pub struct Agent {
     child: Child,
     stdin: ChildStdin,
     stdout: Lines<AsyncBufReader<ChildStdout>>,
+    /// Where a run keeps what it writes: the service's directory, which
+    /// outlives the agent.
+    scratch: PathBuf,
 }
 
 impl Agent {
@@ -426,17 +426,10 @@ impl Agent {
         self.run_argv(&argv).await
     }
 
-    /// Runs `nowcast` with `args` like [`Self::run`], `stdin` piped into it
-    /// by a shell, itself a child of the agent.
+    /// Runs `nowcast` with `args` like [`Self::run`], `stdin` fed to it by
+    /// a shell, itself a child of the agent.
     pub async fn run_with_stdin(&mut self, args: &[&str], stdin: &str) -> Ran {
-        let mut argv = vec![
-            "/bin/sh".to_owned(),
-            "-c".to_owned(),
-            r#"input=$1; shift; printf '%s' "$input" | "$0" "$@""#.to_owned(),
-            cli_binary().display().to_string(),
-            stdin.to_owned(),
-        ];
-        argv.extend(args.iter().map(|arg| arg.to_string()));
+        let argv = sys::with_stdin(&self.scratch, &cli_binary(), args, stdin);
         self.run_argv(&argv).await
     }
 

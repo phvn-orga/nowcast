@@ -1,9 +1,6 @@
 //! The claude-code brick, native to nowcast, run by a real daemon as
 //! `nowcast brick claude-code` once enabled.
 
-// The real daemon, which serves on Linux only so far.
-#![cfg(unix)]
-
 mod harness;
 
 use harness::{Service, wait_for};
