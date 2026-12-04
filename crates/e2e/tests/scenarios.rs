@@ -2,9 +2,6 @@
 //! test brick it launches, and the `nowcast` tool as client. The test drives
 //! the brick over its control socket.
 
-// The real daemon, which serves on Linux only so far.
-#![cfg(unix)]
-
 mod harness;
 
 use std::time::{Duration, Instant};

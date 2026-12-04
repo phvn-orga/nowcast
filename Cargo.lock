@@ -2015,6 +2015,7 @@ name = "nowcast-e2e"
 version = "0.1.0-alpha.12"
 dependencies = [
  "nowcast-discovery",
+ "nowcast-platform",
  "nowcast-test-brick",
  "nowcast-types",
  "serde_json",
