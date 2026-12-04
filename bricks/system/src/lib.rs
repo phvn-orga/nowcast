@@ -13,9 +13,13 @@
 //! system. On Linux, a process tree is read from `/proc` alone. For the
 //! machine, it reads `/proc` and `/sys`, runs `nvidia-smi` for an NVIDIA card,
 //! asks nl80211 for the Wi-Fi link, and pings the gateway and two public
-//! resolvers (9.9.9.9, 1.1.1.1): its only traffic. Not yet written for
-//! Windows, where the brick stops at its start.
+//! resolvers (9.9.9.9, 1.1.1.1): its only traffic. On Windows, it reads
+//! `sysinfo`, the performance counters and the IP Helper API, runs
+//! `nvidia-smi` the same way, and pings the same targets; the load, the
+//! pressure, the Wi-Fi link and the temperatures other than an NVIDIA card's
+//! have no source there and are absent.
 
+mod nvidia;
 mod probe;
 mod process;
 mod sample;

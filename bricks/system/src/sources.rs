@@ -138,7 +138,7 @@ pub struct Wifi {
     pub tx_mbit_s: Option<i64>,
 }
 
-// Only the sources build a vendor, and the Windows ones build none yet.
+// Only the sources build a vendor, and the Windows ones build only `Nvidia`.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Vendor {
@@ -182,7 +182,8 @@ pub struct Pressure {
 }
 
 /// What a ping gave.
-// Only the sources answer a ping, and the Windows ones answer none yet.
+// Only the sources answer a ping, and the Windows ones never answer
+// `NotPermitted`: `IcmpSendEcho2` needs no privilege.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ping {
