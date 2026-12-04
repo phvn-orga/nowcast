@@ -22,10 +22,26 @@ socket2 = "0.6.5"
 wl-nl80211 = "0.9.0"
 
 [target.'cfg(windows)'.dependencies]
-nowcast-platform = { path = "../../crates/platform" }
+# The filesystems come from `sysinfo` on Windows.
+sysinfo = { version = "0.40.3", default-features = false, features = ["system", "disk"] }
+windows-sys = { version = "0.61.2", features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+  "Win32_System_Performance",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Real readings of the Windows sources check against the schemas.
+[target.'cfg(windows)'.dev-dependencies]
+jsonschema = { version = "0.60.2", default-features = false }
 
 [build-dependencies]
 nowcast-brick-build = { path = "../../crates/brick-build" }
