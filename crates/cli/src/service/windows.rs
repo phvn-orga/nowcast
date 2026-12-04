@@ -1,8 +1,6 @@
 //! The Windows service manager: not written yet. Setting the service up,
 //! removing it and restarting it are errors.
 
-use std::convert::Infallible;
-
 use nowcast_platform::unsupported;
 
 use super::{ServiceManager, Units};
@@ -11,20 +9,26 @@ use crate::error::CliError;
 /// The task scheduler. Nothing is written yet.
 pub(crate) struct Manager;
 
+/// No value: what makes a [`Plan`] impossible to build.
+enum Never {}
+
+/// None exists until setting the service up is written. The private field
+/// keeps the code after `Manager::plan()?` reachable for the compiler.
+pub(crate) struct Plan(Never);
+
 fn none() -> CliError {
     CliError::Setup(unsupported("the service manager").to_string())
 }
 
 impl ServiceManager for Manager {
-    /// None exists until setting the service up is written.
-    type Plan = Infallible;
+    type Plan = Plan;
 
-    fn plan() -> Result<Infallible, CliError> {
+    fn plan() -> Result<Plan, CliError> {
         Err(none())
     }
 
-    fn install(plan: &Infallible) -> Result<(), CliError> {
-        match *plan {}
+    fn install(plan: &Plan) -> Result<(), CliError> {
+        match plan.0 {}
     }
 
     fn remove() -> Result<(), CliError> {
