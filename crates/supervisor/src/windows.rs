@@ -8,12 +8,13 @@
 //! one. Every brick starts with `CREATE_NO_WINDOW`, a console of its own that
 //! has no window, which the programs it starts inherit.
 //!
-//! Windows has no process group and no signal: the brick is assigned to a
-//! job object right after it starts, before the service sends it `hello`,
-//! and the processes it starts from then on join the job. Terminating and
-//! killing both end the job, every process in it at once. The job is killed
-//! when its last handle closes, so a brick never outlives the service, even
-//! one killed outright.
+//! Windows has no process group and no signal: each brick has a job object.
+//! The brick starts suspended, joins its job, and only then runs, before the
+//! service sends it `hello`: every process it starts joins the job, even one
+//! started at once (`node.exe` under `npx.cmd`). Terminating and killing
+//! both end the job, every process in it at once. The job is killed when
+//! its last handle closes, so a brick never outlives the service, even one
+//! killed outright.
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -24,12 +25,18 @@ use nowcast_traits::BrickDeclaration;
 use nowcast_types::BrickName;
 use tokio::process::{Child, Command};
 use tracing::warn;
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
     SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::System::Threading::{
+    CREATE_NO_WINDOW, CREATE_SUSPENDED, OpenThread, ResumeThread, THREAD_SUSPEND_RESUME,
+};
 
 use crate::launcher::{SELF, search_path};
 use crate::system::BrickGroup;
@@ -40,7 +47,7 @@ const NATIVE: &str = "nowcast.exe";
 /// The exit code of the processes a stop ends.
 const STOPPED: u32 = 1;
 
-/// The brick's job object: the brick and what it starts once assigned.
+/// The brick's job object: the brick and everything it starts.
 /// Dropping it closes the job's last handle, which kills what is left in it.
 pub(crate) struct Group(OwnedHandle);
 
@@ -64,22 +71,24 @@ impl BrickGroup for Group {
             }
         };
         // A `.cmd` or `.bat` runs through `cmd.exe`, its arguments escaped
-        // for it by the standard library.
+        // for it by the standard library. Suspended, it runs only once in
+        // its job, which `of` lets it do.
         let mut command = Command::new(file);
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
         Ok(command)
     }
 
     fn of(child: &Child) -> io::Result<Self> {
-        let process = child
-            .raw_handle()
-            .ok_or_else(|| io::Error::other("the brick exited before joining its job"))?;
+        let exited = || io::Error::other("the brick exited before joining its job");
+        let process = child.raw_handle().ok_or_else(exited)?;
+        let pid = child.id().ok_or_else(exited)?;
         let job = job()?;
         // SAFETY: both handles are valid: the job is owned here, and the
         // process handle is held by `child`, not yet waited on.
         if unsafe { AssignProcessToJobObject(job.as_raw_handle(), process) } == 0 {
             return Err(io::Error::last_os_error());
         }
+        resume(pid)?;
         Ok(Self(job))
     }
 
@@ -106,6 +115,51 @@ impl Group {
 /// `nowcast.exe` beside the running executable.
 fn native() -> io::Result<PathBuf> {
     Ok(std::env::current_exe()?.with_file_name(NATIVE))
+}
+
+/// Resumes the process `pid`, started suspended. `std` keeps the handle of
+/// its main thread to itself: the thread is found among the system's. A
+/// process started suspended has no other, and resuming a thread that is not
+/// suspended changes nothing. The pid stays the brick's while its handle is
+/// held.
+fn resume(pid: u32) -> io::Result<()> {
+    // SAFETY: a plain call; the result is checked.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a valid handle, owned by no one else.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut entry = THREADENTRY32 {
+        dwSize: size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    let mut resumed = false;
+    // SAFETY: the snapshot is valid, and `entry` is valid for writes of the
+    // size it states.
+    let mut found = unsafe { Thread32First(snapshot.as_raw_handle(), &mut entry) } != 0;
+    while found {
+        if entry.th32OwnerProcessID == pid {
+            // SAFETY: a plain open; a null handle is checked.
+            let raw = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+            if raw.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: a valid handle, owned here.
+            let thread = unsafe { OwnedHandle::from_raw_handle(raw) };
+            // SAFETY: the handle is valid and has the right to resume.
+            if unsafe { ResumeThread(thread.as_raw_handle()) } == u32::MAX {
+                return Err(io::Error::last_os_error());
+            }
+            resumed = true;
+        }
+        // SAFETY: as for `Thread32First`.
+        found = unsafe { Thread32Next(snapshot.as_raw_handle(), &mut entry) } != 0;
+    }
+    if !resumed {
+        return Err(io::Error::other("the brick has no thread to resume"));
+    }
+    Ok(())
 }
 
 /// A new job object that kills its processes once its last handle closes.
@@ -151,8 +205,9 @@ mod tests {
     use nowcast_traits::{BrickConnection, BrickLauncher};
     use nowcast_types::{BrickMessage, ServiceMessage};
     use tokio::time::{sleep, timeout};
-    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::Foundation::{FALSE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
+    use windows_sys::Win32::System::JobObjects::IsProcessInJob;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
     };
@@ -165,6 +220,8 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(20);
     /// How long to watch for something that must not happen.
     const QUIET: Duration = Duration::from_millis(300);
+    /// Far longer than this executable takes to start and run a helper.
+    const STARTUP: Duration = Duration::from_secs(2);
 
     /// What [`helper`] does, `<what>=<file>`; unset, it does nothing.
     const HELPER: &str = "NOWCAST_TEST_HELPER";
@@ -392,6 +449,44 @@ mod tests {
         assert!(timeout(QUIET, connection.from_brick.recv()).await.is_err());
         connection.process.terminate();
         ended(&mut connection).await;
+    }
+
+    #[tokio::test]
+    async fn a_brick_runs_only_once_in_its_job() {
+        // Run before joining its job, a brick could start a process that
+        // escapes it, as `npx.cmd` starts `node.exe`.
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("args.json");
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.to_str().unwrap();
+        let mut child = Group::command(exe, &brick(&[exe], dir.path()))
+            .unwrap()
+            .args([HELPER_TEST, "--exact"])
+            .env(HELPER, format!("args={}", out.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        sleep(STARTUP).await;
+        assert!(!out.exists(), "the brick ran before joining its job");
+        let group = Group::of(&child).unwrap();
+        let mut joined = FALSE;
+        // SAFETY: both handles are valid: the job is held by `group`, the
+        // process by `child`, not yet waited on.
+        let ok = unsafe {
+            IsProcessInJob(
+                child.raw_handle().unwrap(),
+                group.0.as_raw_handle(),
+                &mut joined,
+            )
+        };
+        assert_ne!(ok, FALSE);
+        assert_ne!(joined, FALSE, "the brick is not in its job");
+        written(&out).await;
+        let ended = timeout(WAIT, child.wait()).await;
+        assert!(ended.is_ok(), "the brick still runs");
     }
 
     #[tokio::test]
