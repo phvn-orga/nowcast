@@ -3,28 +3,12 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// A disk's counters, from `/sys/block/<disk>/stat`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Counters {
-    pub read_sectors: u64,
-    pub write_sectors: u64,
-    /// Milliseconds with an operation in flight.
-    pub io_ticks: u64,
-}
+use crate::sources::{Disk, DiskCounters as Counters, Filesystem};
 
-/// A physical disk.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Disk {
-    pub name: String,
-    pub counters: Counters,
-    /// The real path of the disk's device, which its temperature sensor
-    /// points to.
-    pub device: Option<PathBuf>,
-}
-
-/// The fields of a `stat` file: the kernel's `Documentation/block/stat.rst`.
+/// The fields of a `stat` file (`/sys/block/<disk>/stat`): the kernel's
+/// `Documentation/block/stat.rst`.
 pub fn parse_stat(text: &str) -> Option<Counters> {
     let fields: Vec<u64> = text
         .split_whitespace()
@@ -118,6 +102,25 @@ fn unescape(field: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The filesystems `root/proc/self/mountinfo` mounts, with their space.
+pub fn filesystems(root: &Path) -> Vec<Filesystem> {
+    let Ok(mountinfo) = fs::read_to_string(root.join("proc/self/mountinfo")) else {
+        return Vec::new();
+    };
+    parse_mountinfo(&mountinfo)
+        .into_iter()
+        .filter_map(|m| {
+            let path = root.join(m.point.trim_start_matches('/'));
+            let (total, available) = space(&path)?;
+            Some(Filesystem {
+                mount: m.point,
+                total_mib: total,
+                available_mib: available,
+            })
+        })
+        .collect()
+}
+
 /// Total and available space of the filesystem at `path`, in MiB. Available
 /// is what an unprivileged user can still write, as `df` shows.
 pub fn space(path: &Path) -> Option<(u64, u64)> {
@@ -129,7 +132,7 @@ pub fn space(path: &Path) -> Option<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Tree;
+    use crate::sys::testing::Tree;
 
     const STAT: &str = "  183599    44689 10180115    23987   102152   104070  4878714    77966        0    28136   104457       50        0  5863672       14     6048     2488\n";
 

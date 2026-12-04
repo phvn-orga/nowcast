@@ -7,13 +7,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::{Map, Value, json};
-
-use crate::sensors::{self, Sensor};
+use super::sensors::{self, Sensor};
+use crate::sources::{Gpu, Vendor};
 
 const AMD: u16 = 0x1002;
 const NVIDIA: u16 = 0x10de;
 const INTEL: u16 = 0x8086;
+
+/// Where distributions keep `pci.ids`, relative to the root.
+const PCI_IDS: [&str; 2] = ["usr/share/hwdata/pci.ids", "usr/share/misc/pci.ids"];
 
 /// How long `nvidia-smi` has to answer.
 const NVIDIA_SMI_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -76,6 +78,33 @@ fn suspended(real: &Path) -> bool {
 
 fn hex(text: &str) -> Option<u16> {
     u16::from_str_radix(text.trim().strip_prefix("0x")?, 16).ok()
+}
+
+/// GPU names by PCI address, looked up once in `pci.ids`.
+#[derive(Debug, Clone, Default)]
+pub struct Names {
+    names: HashMap<String, Option<String>>,
+    pci_ids: Option<Option<String>>,
+}
+
+impl Names {
+    /// The name of `card`, in the `pci.ids` under `root`.
+    pub fn of(&mut self, root: &Path, card: &Card) -> Option<String> {
+        if let Some(name) = self.names.get(&card.id) {
+            return name.clone();
+        }
+        let pci_ids = self.pci_ids.get_or_insert_with(|| {
+            PCI_IDS
+                .iter()
+                .find_map(|p| fs::read_to_string(root.join(p)).ok())
+        });
+        let name = card
+            .device
+            .zip(pci_ids.as_deref())
+            .and_then(|(device, ids)| name_in(ids, card.vendor, device));
+        self.names.insert(card.id.clone(), name.clone());
+        name
+    }
 }
 
 /// The device's name in `pci.ids`, the format of `/usr/share/hwdata/pci.ids`.
@@ -186,40 +215,38 @@ pub fn wants_nvidia_smi(cards: &[Card]) -> bool {
     nvidia.peek().is_some() && nvidia.all(|c| !c.suspended)
 }
 
-/// A card's entry in the detail. `name` comes from `pci.ids`. An asleep
-/// card is marked `suspended` and has no measures: reading them would wake
-/// it.
-pub fn entry(
+/// What a card gives. `name` comes from `pci.ids`. An asleep card is marked
+/// `suspended` and is not read: reading it would wake it.
+pub fn reading(
     card: &Card,
     name: Option<&str>,
     sensors: &[Sensor],
     nvidia: Option<&HashMap<String, NvidiaReading>>,
-) -> Value {
-    let mut entry = Map::new();
-    entry.insert("id".into(), json!(card.id));
+) -> Gpu {
     let vendor = match card.vendor {
-        AMD => "amd",
-        NVIDIA => "nvidia",
-        INTEL => "intel",
-        _ => "other",
+        AMD => Vendor::Amd,
+        NVIDIA => Vendor::Nvidia,
+        INTEL => Vendor::Intel,
+        _ => Vendor::Other,
     };
-    entry.insert("vendor".into(), json!(vendor));
     let nvidia = nvidia.and_then(|n| n.get(&card.id));
-    if let Some(name) = name
-        .map(str::to_owned)
-        .or_else(|| nvidia.and_then(|n| n.name.clone()))
-    {
-        entry.insert("name".into(), json!(name));
-    }
-    if card.suspended {
-        entry.insert("suspended".into(), json!(true));
-        return Value::Object(entry);
-    }
-    let mut put = |key: &str, value: Option<i64>| {
-        if let Some(value) = value {
-            entry.insert(key.into(), json!(value));
-        }
+    let mut gpu = Gpu {
+        id: card.id.clone(),
+        vendor,
+        name: name
+            .map(str::to_owned)
+            .or_else(|| nvidia.and_then(|n| n.name.clone())),
+        suspended: card.suspended,
+        usage: None,
+        temp_c: None,
+        vram_used_mib: None,
+        vram_total_mib: None,
+        gtt_used_mib: None,
+        gtt_total_mib: None,
     };
+    if card.suspended {
+        return gpu;
+    }
     match card.vendor {
         AMD => {
             let read = |file: &str| -> Option<u64> {
@@ -230,30 +257,43 @@ pub fn entry(
                     .ok()
             };
             let mib = |file: &str| read(file).map(|b| (b >> 20) as i64);
-            put("usage", read("gpu_busy_percent").map(|u| u as i64));
-            put("temp_c", sensors::of_device(sensors, &card.real, "edge"));
-            put("vram_used_mib", mib("mem_info_vram_used"));
-            put("vram_total_mib", mib("mem_info_vram_total"));
-            put("gtt_used_mib", mib("mem_info_gtt_used"));
-            put("gtt_total_mib", mib("mem_info_gtt_total"));
+            gpu.usage = read("gpu_busy_percent").map(|u| u as i64);
+            gpu.temp_c = sensors::of_device(sensors, &card.real, "edge");
+            gpu.vram_used_mib = mib("mem_info_vram_used");
+            gpu.vram_total_mib = mib("mem_info_vram_total");
+            gpu.gtt_used_mib = mib("mem_info_gtt_used");
+            gpu.gtt_total_mib = mib("mem_info_gtt_total");
         }
         NVIDIA => {
             if let Some(n) = nvidia {
-                put("usage", n.usage);
-                put("temp_c", n.temp_c);
-                put("vram_used_mib", n.vram_used_mib);
-                put("vram_total_mib", n.vram_total_mib);
+                gpu.usage = n.usage;
+                gpu.temp_c = n.temp_c;
+                gpu.vram_used_mib = n.vram_used_mib;
+                gpu.vram_total_mib = n.vram_total_mib;
             }
         }
         _ => {}
     }
-    Value::Object(entry)
+    gpu
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
-    use crate::testing::Tree;
+    use crate::sample::gpu_entry;
+    use crate::sys::testing::Tree;
+
+    /// A card's entry in the detail.
+    fn entry(
+        card: &Card,
+        name: Option<&str>,
+        sensors: &[Sensor],
+        nvidia: Option<&HashMap<String, NvidiaReading>>,
+    ) -> Value {
+        gpu_entry(&reading(card, name, sensors, nvidia))
+    }
 
     const PCI_IDS: &str = "\
 # comment

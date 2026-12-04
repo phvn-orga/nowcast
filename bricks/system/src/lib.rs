@@ -9,25 +9,24 @@
 //!
 //! While a flow has a subscriber, the brick samples it every 2 s, the first
 //! time 200 ms after the flow opens, and publishes when the rounded detail
-//! changes, and after every `refresh`. A process tree is read from `/proc`
-//! alone. For the machine, it reads `/proc` and `/sys`, runs `nvidia-smi` for
-//! an NVIDIA card, asks nl80211 for the Wi-Fi link, and pings the gateway and
-//! two public resolvers (9.9.9.9, 1.1.1.1): its only traffic.
+//! changes, and after every `refresh`. The measures come from one source per
+//! system. On Linux, a process tree is read from `/proc` alone. For the
+//! machine, it reads `/proc` and `/sys`, runs `nvidia-smi` for an NVIDIA card,
+//! asks nl80211 for the Wi-Fi link, and pings the gateway and two public
+//! resolvers (9.9.9.9, 1.1.1.1): its only traffic. Not yet written for
+//! Windows, where the brick stops at its start.
 
-mod disk;
-mod gpu;
-mod net;
-mod pressure;
 mod probe;
 mod process;
 mod sample;
-mod sensors;
+mod sources;
 mod state;
-#[cfg(test)]
-mod testing;
+// The system's sources, chosen here once (see `nowcast_platform`).
+#[cfg_attr(target_os = "linux", path = "linux/mod.rs")]
+#[cfg_attr(windows, path = "windows/mod.rs")]
+mod sys;
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -37,9 +36,11 @@ use tokio::io::{Stdout, stdin, stdout};
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::Instant;
 
-use crate::process::{Tracker, Units};
+use crate::process::Tracker;
 use crate::sample::Sampler;
+use crate::sources::Sources;
 use crate::state::{Sampling, State, Target};
+use crate::sys::System;
 
 /// The brick's name, as its declaration gives it.
 pub const NAME: &str = "system";
@@ -130,6 +131,13 @@ impl<S> Running<S> {
 }
 
 async fn serve() -> ExitCode {
+    let system = match System::open() {
+        Ok(system) => system,
+        Err(e) => {
+            log(format_args!("cannot start: {e}"));
+            return ExitCode::FAILURE;
+        }
+    };
     let (from_service_tx, mut from_service) = unbounded_channel();
     tokio::spawn(async move {
         let mut input = stdin();
@@ -150,9 +158,9 @@ async fn serve() -> ExitCode {
     });
     let mut output = stdout();
     let mut state = State::default();
-    let mut machine: Option<Running<Sampler>> = None;
-    let mut processes: HashMap<AnchorProcess, Running<Tracker>> = HashMap::new();
-    let units = Units::of_system();
+    let mut machine: Option<Running<Sampler<System>>> = None;
+    let mut processes: HashMap<AnchorProcess, Running<Tracker<System>>> = HashMap::new();
+    let units = system.units();
 
     loop {
         let due = machine
@@ -172,13 +180,13 @@ async fn serve() -> ExitCode {
                 }
                 match sampling {
                     Sampling::Start(Target::Machine) => {
-                        let mut sampler = Sampler::new(Path::new("/"));
+                        let mut sampler = Sampler::new(system.clone());
                         sampler.prime();
                         machine = Some(Running::primed(sampler, Instant::now()));
                     }
                     Sampling::Start(Target::Process(anchor)) => {
                         let now = Instant::now();
-                        let mut tracker = Tracker::new(Path::new("/"), anchor, units);
+                        let mut tracker = Tracker::new(system.clone(), anchor, units);
                         // The first reading only primes the CPU usage.
                         tracker.read(now.into_std());
                         processes.insert(anchor, Running::primed(tracker, now));

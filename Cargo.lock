@@ -1820,6 +1820,7 @@ dependencies = [
  "libc",
  "nowcast-brick-build",
  "nowcast-codec",
+ "nowcast-platform",
  "nowcast-types",
  "rustix",
  "serde_json",

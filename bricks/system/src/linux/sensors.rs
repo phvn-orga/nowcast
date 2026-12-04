@@ -70,7 +70,7 @@ pub fn of_device(sensors: &[Sensor], device: &Path, label: &str) -> Option<i64> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::Tree;
+    use crate::sys::testing::Tree;
 
     #[test]
     fn reads_the_cpu_package_and_a_device_sensor_by_label() {
