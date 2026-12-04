@@ -1,9 +1,6 @@
 //! `Server::serve_until_idle`: when the server counts as used, and the races
 //! around the end of the idle delay. The clock is real, so the delay is short.
 
-// The clients connect over a Unix socket.
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -13,7 +10,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use nowcast_conformance::probe;
-use nowcast_platform::{Listener, SystemListener};
+use nowcast_platform::{Connection, Listener, SystemConnection, SystemListener};
 use nowcast_server::Server;
 use nowcast_traits::fake::{FakeDiscovery, FakeIdentity, FakeRouter, FakeSessions, FakeSupervisor};
 use nowcast_traits::{AnchorId, Router};
@@ -21,7 +18,6 @@ use nowcast_types::QualifiedFlowId;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::UnixStream;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -102,7 +98,7 @@ impl Harness {
 /// Sends one request on a connection of its own, reads the whole answer,
 /// then closes the connection.
 async fn request(socket: &Path, method: &str, path: &str, body: &str) -> (u16, Bytes) {
-    let stream = UnixStream::connect(socket)
+    let stream = SystemConnection::connect(socket)
         .await
         .expect("the server listens");
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -143,7 +139,7 @@ async fn an_unused_server_returns_after_the_delay_and_stops_listening() {
     let returned = harness.returned().await;
     assert!(returned - began >= IDLE, "returned before the delay");
     assert!(
-        UnixStream::connect(&harness.socket).await.is_err(),
+        SystemConnection::connect(&harness.socket).await.is_err(),
         "still listening"
     );
 }
@@ -152,7 +148,7 @@ async fn an_unused_server_returns_after_the_delay_and_stops_listening() {
 async fn an_open_connection_keeps_the_server_running() {
     let mut harness = start(IDLE);
     // Connected, and not a single byte sent.
-    let connection = UnixStream::connect(&harness.socket).await.unwrap();
+    let connection = SystemConnection::connect(&harness.socket).await.unwrap();
     harness.keeps_serving().await;
     drop(connection);
     let closed = Instant::now();
@@ -165,7 +161,7 @@ async fn a_stream_with_no_subscription_keeps_the_server_running() {
     let mut harness = start(IDLE);
     let (status, _) = request(&harness.socket, "PUT", "/v1/session", r#"{"id":"s"}"#).await;
     assert_eq!(status, 204);
-    let mut stream = UnixStream::connect(&harness.socket).await.unwrap();
+    let mut stream = SystemConnection::connect(&harness.socket).await.unwrap();
     stream
         .write_all(b"GET /v1/stream HTTP/1.1\r\nHost: nowcast\r\n\r\n")
         .await
@@ -250,6 +246,10 @@ async fn a_connection_during_the_delay_starts_it_over() {
 /// not dropped with the listener. The runtime has one thread, held while the
 /// delay runs out; without the rule, the race is lost one time in two, so it
 /// is run several times.
+///
+/// Unix only: the client must connect without yielding to the runtime, which
+/// takes the blocking stream of `std`.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_connection_waiting_when_the_delay_ends_is_served() {
     let idle = Duration::from_millis(60);
