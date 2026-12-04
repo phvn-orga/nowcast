@@ -3,9 +3,12 @@
 
 use std::path::Path;
 
-use globset::{Glob, GlobMatcher};
+use globset::{GlobBuilder, GlobMatcher};
 use nowcast_traits::ClientKind;
 use nowcast_types::ClientKindName;
+
+use crate::sys::Process;
+use crate::system::SystemProcess;
 
 /// The `[anchor] exe` patterns of every declared client kind, compiled once.
 #[derive(Debug, Clone)]
@@ -17,13 +20,18 @@ pub struct KindMatcher {
 
 impl KindMatcher {
     /// Compiles the patterns of `kinds`. `*` also matches `/`: a pattern is a
-    /// glob on the whole path. A pattern that is not a valid glob is logged
-    /// and never matches; the other patterns of its kind still apply.
+    /// glob on the whole path. Paths are compared with `/` as the separator,
+    /// and without regard to case where the system's file names ignore it
+    /// (Windows). A pattern that is not a valid glob is logged and never
+    /// matches; the other patterns of its kind still apply.
     pub fn new(kinds: &[ClientKind]) -> Self {
         let mut patterns = Vec::new();
         for kind in kinds {
             for pattern in &kind.exe {
-                match Glob::new(pattern) {
+                let glob = GlobBuilder::new(pattern)
+                    .case_insensitive(Process::EXE_IGNORES_CASE)
+                    .build();
+                match glob {
                     Ok(glob) => patterns.push((glob.compile_matcher(), kind.name.clone())),
                     Err(error) => tracing::warn!(
                         kind = %kind.name,

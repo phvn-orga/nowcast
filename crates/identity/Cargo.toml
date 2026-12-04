@@ -16,7 +16,16 @@ rustix = { version = "1.1.6", features = ["process", "event"] }
 tokio = { version = "1.54.1", features = ["net", "rt", "time"] }
 
 [target.'cfg(windows)'.dependencies]
-nowcast-platform = { path = "../platform" }
+tokio = { version = "1.54.1", features = ["sync", "time"] }
+windows-sys = { version = "0.61.2", features = [
+  "Wdk_System_Threading",
+  "Win32_Foundation",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
+  "Win32_System_Kernel",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 nowcast-conformance = { path = "../conformance" }
@@ -25,3 +34,6 @@ tokio = { version = "1.54.1", features = ["rt", "macros", "net", "time"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 rustix = { version = "1.1.6", features = ["net", "process"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+uds_windows = "1.2.1"

@@ -19,6 +19,8 @@ fn embedded() -> Vec<ClientKind> {
 const INSTALLS: &[&str] = &[
     // The native installer.
     "/home/user/.local/share/claude/versions/2.1.319",
+    // The native installer on Windows, its path compared with `/`.
+    "C:/Users/user/.local/bin/claude.exe",
     // npm, globally with a user prefix, globally, and in a project.
     "/home/user/.npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
     "/usr/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",

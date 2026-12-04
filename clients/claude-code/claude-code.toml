@@ -9,6 +9,8 @@ description = "Claude Code sessions"
 exe = [
   # The native installer: one file per version, `~/.local/share/claude/versions/<version>`.
   "*/claude/versions/*",
+  # The native installer on Windows: the executable it copies, `~/.local/bin/claude.exe`.
+  "*/.local/bin/claude.exe",
   # npm, globally or in a project: the native binary the package links into place.
   "*/@anthropic-ai/claude-code/bin/claude.exe",
   # npm, run through the package's `cli-wrapper.cjs` fallback: the platform package's binary.

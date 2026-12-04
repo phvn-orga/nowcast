@@ -68,6 +68,8 @@ impl Process {
 impl SystemProcess for Process {
     type Handle = OwnedFd;
 
+    const EXE_IGNORES_CASE: bool = false;
+
     /// The process connected on `socket`.
     fn peer_of(socket: PeerSocket<'_>) -> io::Result<Self> {
         let pidfd = peer_pidfd(socket)?;

@@ -1949,13 +1949,14 @@ dependencies = [
  "globset",
  "libc",
  "nowcast-conformance",
- "nowcast-platform",
  "nowcast-traits",
  "nowcast-types",
  "rustix",
  "tempfile",
  "tokio",
  "tracing",
+ "uds_windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

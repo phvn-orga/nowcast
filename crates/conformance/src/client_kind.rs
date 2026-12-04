@@ -71,6 +71,7 @@ pub async fn embedded_kinds_need_no_configuration<S: DiscoverySubject>() {
             description: "Claude Code sessions".into(),
             exe: vec![
                 "*/claude/versions/*".into(),
+                "*/.local/bin/claude.exe".into(),
                 "*/@anthropic-ai/claude-code/bin/claude.exe".into(),
                 "*/@anthropic-ai/claude-code-*/claude".into(),
                 "/usr/bin/claude".into(),
