@@ -147,8 +147,9 @@ pub trait Secrets: Send + Sync {
 /// What the providers read their credentials from.
 #[derive(Clone)]
 pub struct Credentials {
-    /// `None` without a home directory: nothing is configured.
-    config: Option<PathBuf>,
+    /// The configuration file, or the error that kept the system from giving
+    /// its directory: nothing is configured then.
+    config: Result<PathBuf, Arc<io::Error>>,
     secrets: Arc<dyn Secrets>,
 }
 
@@ -158,12 +159,16 @@ impl Credentials {
         Self::new(config_path(), Arc::new(sys::Keyring))
     }
 
-    pub fn new(config: Option<PathBuf>, secrets: Arc<dyn Secrets>) -> Self {
-        Self { config, secrets }
+    pub fn new(config: io::Result<PathBuf>, secrets: Arc<dyn Secrets>) -> Self {
+        Self {
+            config: config.map_err(Arc::new),
+            secrets,
+        }
     }
 
-    pub fn config_path(&self) -> Option<&Path> {
-        self.config.as_deref()
+    /// The configuration file, or why the system gives none.
+    pub fn config_path(&self) -> Result<&Path, &io::Error> {
+        self.config.as_deref().map_err(|e| &**e)
     }
 
     pub fn secrets(&self) -> &dyn Secrets {
@@ -173,7 +178,7 @@ impl Credentials {
     /// The source chosen for `forge`, the file read anew; `None` when none
     /// is, or the file cannot be read (logged).
     pub fn source(&self, forge: Forge) -> Option<Source> {
-        match Config::read(self.config.as_deref()?) {
+        match Config::read(self.config_path().ok()?) {
             Ok(config) => config.source(forge),
             Err(e) => {
                 crate::log(format_args!("cannot read the configuration: {e}"));
@@ -185,8 +190,8 @@ impl Credentials {
     /// The configuration file's stamp, read anew.
     pub fn stamp(&self) -> Stamp {
         let metadata = self
-            .config
-            .as_deref()
+            .config_path()
+            .ok()
             .and_then(|p| std::fs::metadata(p).ok());
         Stamp(metadata.map(|m| (m.modified().ok(), sys::file_id(&m), m.len())))
     }
@@ -200,11 +205,10 @@ impl Credentials {
     }
 }
 
-/// The configuration file in nowcast's configuration directory; `None` when
-/// the system gives no such directory.
-pub fn config_path() -> Option<PathBuf> {
-    let dir = nowcast_platform::dirs().config_dir().ok()?;
-    Some(dir.join(CONFIG))
+/// The configuration file in nowcast's configuration directory, or the
+/// error the system gives for that directory.
+pub fn config_path() -> io::Result<PathBuf> {
+    Ok(nowcast_platform::dirs().config_dir()?.join(CONFIG))
 }
 
 #[cfg(test)]
@@ -242,7 +246,8 @@ pub mod testing {
 
     /// Credentials with nothing configured.
     pub fn none() -> Credentials {
-        Credentials::new(None, Arc::new(MemorySecrets::default()))
+        let none = io::Error::new(io::ErrorKind::NotFound, "not given by the test");
+        Credentials::new(Err(none), Arc::new(MemorySecrets::default()))
     }
 
     /// A configuration file in its own directory, and tokens in memory.
@@ -257,7 +262,7 @@ pub mod testing {
             let dir = tempfile::tempdir().unwrap();
             let secrets = Arc::new(MemorySecrets::default());
             let path = dir.path().join("forge/config.toml");
-            let credentials = Credentials::new(Some(path), secrets.clone());
+            let credentials = Credentials::new(Ok(path), secrets.clone());
             Self {
                 _dir: dir,
                 secrets,

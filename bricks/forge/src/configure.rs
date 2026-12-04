@@ -39,7 +39,10 @@ pub fn run() -> ExitCode {
     let _ = cliclack::intro("nowcast: the forge brick's tokens");
     match runtime.block_on(configure(&mut Terminal, &credentials)) {
         Ok(()) => {
-            let path = credentials.config_path().map(|p| p.display().to_string());
+            let path = credentials
+                .config_path()
+                .ok()
+                .map(|p| p.display().to_string());
             let _ = cliclack::outro(format!(
                 "Saved in {}; a token, in the system keyring",
                 path.unwrap_or_default()
@@ -60,7 +63,7 @@ pub fn run() -> ExitCode {
 pub async fn configure(ask: &mut dyn Ask, credentials: &Credentials) -> Result<(), String> {
     let path = credentials
         .config_path()
-        .ok_or("no home directory: set HOME or XDG_CONFIG_HOME")?;
+        .map_err(|e| format!("no configuration directory: {e}"))?;
     let failed = |e: io::Error| match e.kind() {
         io::ErrorKind::Interrupted => "Cancelled: nothing changed".to_owned(),
         _ => format!("cannot ask: {e}"),
@@ -292,5 +295,15 @@ mod tests {
         configure(&mut ask, &fake.credentials).await.unwrap();
         assert!(ask.asked[0].starts_with("warn "), "{:?}", ask.asked);
         assert_eq!(fake.credentials.source(Forge::Azure), Some(Source::Cli));
+    }
+
+    #[tokio::test]
+    async fn no_configuration_directory_gives_the_system_cause() {
+        let mut ask = answers(&[], &[]);
+        let error = configure(&mut ask, &crate::credentials::testing::none())
+            .await
+            .unwrap_err();
+        assert_eq!(error, "no configuration directory: not given by the test");
+        assert!(ask.asked.is_empty(), "{:?}", ask.asked);
     }
 }
