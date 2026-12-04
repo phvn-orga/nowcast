@@ -7,8 +7,7 @@ use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
 use nowcast_types::{
-    AnchorProcess, BrickMessage, BrickName, FlowId, PROTOCOL_VERSION, READY_TIMEOUT, RequestId,
-    ServiceMessage,
+    BrickMessage, BrickName, FlowId, PROTOCOL_VERSION, READY_TIMEOUT, RequestId, ServiceMessage,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin};
@@ -16,6 +15,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::{Instant, timeout};
 
 use crate::reference;
+use crate::sys::this_process;
 
 /// A brick executable and a subscription it can serve.
 pub trait BrickSubject {
@@ -289,18 +289,4 @@ macro_rules! brick_suite {
             );
         }
     };
-}
-
-/// This process, as the anchor of the harness's subscriptions: a live process
-/// a brick can measure.
-fn this_process() -> AnchorProcess {
-    let stat = std::fs::read_to_string("/proc/self/stat").expect("/proc/self/stat");
-    let fields: Vec<&str> = stat[stat.rfind(')').expect("a stat line") + 2..]
-        .split_ascii_whitespace()
-        .collect();
-    AnchorProcess {
-        pid: std::process::id(),
-        // Field 22, the third after the name being field 3.
-        start: fields[19].parse().expect("a start time"),
-    }
 }

@@ -43,6 +43,11 @@ pub mod router;
 pub mod sessions;
 pub mod supervisor;
 
+// The running system's process, chosen here once (see `nowcast_platform`).
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
+mod sys;
+
 /// The fixtures shipped with this crate: declaration files and schemas. The
 /// path is canonical, so that it compares equal to a path with links resolved.
 pub fn fixtures() -> PathBuf {
