@@ -34,7 +34,7 @@ use crate::model::{Ci, Dequeued, QueueEntry};
 use crate::provider::{BranchReading, Failure, Head, Provider, Reading, Repo, Updates, Watch};
 use crate::tools::http::{self, Http};
 use crate::tools::pace::{EXPECTED_FOR, Pace, Rhythm, Starts};
-use crate::tools::remote;
+use crate::tools::{program, remote};
 use detect::{Access, Detected, Detection, Interest};
 use issues::{Accounts, Tracker};
 use queue::Queues;
@@ -681,7 +681,7 @@ async fn token(credentials: &Credentials, owner: &str) -> Option<String> {
 }
 
 async fn gh_token(user: Option<&str>) -> Option<String> {
-    let mut command = tokio::process::Command::new("gh");
+    let mut command = tokio::process::Command::from(program::command("gh"));
     command.args(["auth", "token", "--hostname", "github.com"]);
     if let Some(user) = user {
         command.args(["--user", user]);

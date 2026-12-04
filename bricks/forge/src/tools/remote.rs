@@ -45,7 +45,7 @@ pub fn ssh_hostname(alias: &str) -> Option<String> {
     if alias.starts_with('-') {
         return None;
     }
-    let output = std::process::Command::new("ssh")
+    let output = super::program::command("ssh")
         .args(["-G", alias])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
