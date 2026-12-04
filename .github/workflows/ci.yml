@@ -59,6 +59,21 @@ jobs:
           RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links
       - run: cargo test --workspace
 
+  # The workspace builds and its tests pass on Windows; the tests proper to
+  # Linux are declared for unix only and skipped here.
+  windows:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
   claude-code:
     needs: changes
     if: needs.changes.outputs.claude-code == 'true'
