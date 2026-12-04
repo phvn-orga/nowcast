@@ -102,6 +102,16 @@ impl Running {
         Some(reference::decode_brick(&frame).unwrap_or_else(|e| panic!("invalid message: {e}")))
     }
 
+    /// Reads the output until it closes, within [`ANSWER`] in all: a brick
+    /// that keeps writing fails rather than holding the suite forever.
+    async fn drain(&mut self) {
+        timeout(ANSWER, async {
+            while self.try_recv(ANSWER).await.is_some() {}
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the output still open after {ANSWER:?}"));
+    }
+
     async fn recv(&mut self, within: Duration) -> BrickMessage {
         self.try_recv(within)
             .await
@@ -241,7 +251,7 @@ pub async fn shutdown_ends_the_brick<S: BrickSubject>() {
     let mut brick = Running::ready::<S>().await;
     brick.subscribe::<S>(1).await;
     brick.send(&ServiceMessage::Shutdown).await;
-    while brick.try_recv(ANSWER).await.is_some() {}
+    brick.drain().await;
     brick.exit().await;
 }
 
@@ -251,7 +261,7 @@ pub async fn end_of_input_ends_the_brick<S: BrickSubject>() {
     let mut brick = Running::ready::<S>().await;
     brick.subscribe::<S>(1).await;
     brick.close_input();
-    while brick.try_recv(ANSWER).await.is_some() {}
+    brick.drain().await;
     brick.exit().await;
 }
 
