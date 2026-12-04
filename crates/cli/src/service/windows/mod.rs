@@ -1,10 +1,12 @@
 //! The Windows service manager: the Task Scheduler. `nowcast setup`
-//! registers the user's task `nowcast`, which runs `nowcastd.exe` from
-//! beside this binary and has no trigger: a client that finds no service
-//! runs it, then waits until the service answers. Windows has no socket
-//! activation, and does not start again a service that died: the next
-//! client does. `nowcast setup --remove` stops the service and deletes the
-//! task.
+//! registers the user's task, `\nowcast\<the user's SID>`, so that each
+//! Windows account has its own. It runs `nowcastd.exe` from beside this
+//! binary and has no trigger: a client that finds no service runs it, then
+//! waits until the service answers, with a time of its own before the
+//! request's. Windows has no socket activation, and does not start again a
+//! service that died: the next client does. `nowcast setup --remove` stops
+//! the service and deletes the task, and its folder when no other user's
+//! task is left in it.
 //!
 //! The service stops when asked over its socket (`POST /v1/service/stop`),
 //! having no console to hear Ctrl+C from: `reload` asks it, waits until it
@@ -19,23 +21,24 @@ use cliclack::log;
 use nowcast_platform::{Connection, SystemConnection};
 
 use self::task::Scheduler;
-use super::{ServiceManager, Units};
+use super::{Help, ServiceManager, Units};
 use crate::client::Client;
 use crate::error::CliError;
 
-/// The scheduled task's name, in the root folder of the user's tasks.
-const TASK: &str = "nowcast";
+/// The Task Scheduler folder of nowcast's tasks, one per user.
+const FOLDER: &str = r"\nowcast";
 
 /// The service's program, beside this one.
 const SERVICE_EXE: &str = "nowcastd.exe";
 
-/// How long a client waits for the service its task starts, within the
-/// time it gives a request to be answered.
-const START_TIMEOUT: Duration = Duration::from_secs(8);
-
 /// How long a stopping service has to exit: it bounds the stop of its
 /// bricks at 12 s.
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long a client waits for the service its task starts, before the
+/// time it gives the request to be answered: long enough for a service
+/// stopping once idle, which the task waits for, to exit first.
+const START_TIMEOUT: Duration = STOP_TIMEOUT;
 
 /// How long a task run may take to show as running before it is run again.
 const RERUN_AFTER: Duration = Duration::from_secs(1);
@@ -49,10 +52,48 @@ impl ServiceManager for Manager {
     const NAME: &'static str = "the task scheduler";
     const OUTDATED: &'static str = "the scheduled task is outdated";
 
-    /// The path of `nowcastd.exe`.
-    type Plan = String;
+    const HELP: Help = Help {
+        status: "Never starts the service: when none answers on the socket, it says the service \
+                 is stopped.\n\
+                 \n\
+                 Says when `nowcast setup` has to run: its scheduled task is missing, or differs \
+                 from the one this binary registers (after an upgrade, for one).",
+        reload: "Restart the service the task scheduler runs, so that it runs the installed \
+                 binary\n\
+                 \n\
+                 Prints the service's version before and after; it restarts even when they are \
+                 the same. It asks the service to stop, waits until it has exited, then runs its \
+                 scheduled task. Sessions see a short reconnection: clients declare their session \
+                 and subscribe again. Each flow's history is lost.\n\
+                 \n\
+                 A stopped service is started, running the installed binary, as the next client \
+                 would start it anyway. Refused with a socket given (--socket, NOWCAST_SOCKET), \
+                 without the scheduled task `nowcast setup` registers, or with an outdated one: \
+                 run `nowcast setup` first.\n\
+                 \n\
+                 With --json, prints {\"before\": <version>, \"after\": <version>}, a version \
+                 null when the service does not tell it or was stopped.",
+        setup: "Let the task scheduler start the service when a client finds none, and enable \
+                native bricks",
+        setup_writes: "Registers the user's scheduled task, \\nowcast\\<the user's SID>, running \
+                       nowcastd.exe from beside this binary. It has no trigger: a client that \
+                       finds no service runs it. Run again, after an upgrade for one, it \
+                       registers the task again.",
+        setup_remove: "Stop the service and delete its scheduled task instead, before \
+                       uninstalling nowcast. The bricks stay as they are",
+        daemon: "Run the service, as its scheduled task runs nowcastd.exe\n\
+                 \n\
+                 Binds %LOCALAPPDATA%\\nowcast\\nowcast.sock. Stops on Ctrl+C, when a client asks \
+                 it to (nowcast reload, nowcast setup --remove), and once unused for 60 s: \
+                 NOWCAST_IDLE_TIMEOUT sets that delay in seconds. Logs go to stderr in a \
+                 console, otherwise to daily files under %LOCALAPPDATA%\\nowcast\\logs\\, \
+                 filtered by NOWCAST_LOG (default: info).",
+    };
 
-    fn plan() -> Result<String, CliError> {
+    type Plan = Plan;
+
+    fn plan() -> Result<Plan, CliError> {
+        let task = task_path().map_err(unnamed)?;
         let exe = std::env::current_exe()?.with_file_name(SERVICE_EXE);
         if !exe.is_file() {
             return Err(CliError::Setup(format!(
@@ -60,27 +101,30 @@ impl ServiceManager for Manager {
                 exe.display()
             )));
         }
-        exe.to_str().map(str::to_owned).ok_or_else(|| {
+        let exe = exe.to_str().map(str::to_owned).ok_or_else(|| {
             CliError::Setup(format!(
                 "cannot run the service from {}: its path is not valid Unicode",
                 exe.display()
             ))
-        })
+        })?;
+        Ok(Plan { task, exe })
     }
 
-    fn install(exe: &String) -> Result<(), CliError> {
-        scheduler()?.register(TASK, &task_xml(exe)).map_err(|e| {
-            CliError::Setup(format!("cannot register the scheduled task {TASK}: {e}"))
+    fn install(Plan { task, exe }: &Plan) -> Result<(), CliError> {
+        scheduler()?.register(task, &task_xml(exe)).map_err(|e| {
+            CliError::Setup(format!("cannot register the scheduled task {task}: {e}"))
         })?;
-        log::success(format!("Scheduled task {TASK} registered, running {exe}"))?;
+        log::success(format!("Scheduled task {task} registered, running {exe}"))?;
         Ok(())
     }
 
     fn remove(client: &dyn Fn() -> Result<Client, CliError>) -> Result<(), CliError> {
         let scheduler = scheduler()?;
+        let path = task_path().map_err(unnamed)?;
+        let setup = |error| setup(&path, error);
         cliclack::intro("nowcast setup --remove")?;
-        if scheduler.task(TASK).map_err(setup)?.is_none() {
-            cliclack::outro(format!("No scheduled task {TASK}: nothing to remove"))?;
+        if scheduler.task(&path).map_err(setup)?.is_none() {
+            cliclack::outro(format!("No scheduled task {path}: nothing to remove"))?;
             return Ok(());
         }
         // Asked first, so that it stops its bricks; ended below otherwise.
@@ -94,22 +138,22 @@ impl ServiceManager for Manager {
             Ok(false) => {}
             Err(e) => log::warning(e.message())?,
         }
-        if let Some(task) = scheduler.task(TASK).map_err(setup)?
+        if let Some(task) = scheduler.task(&path).map_err(setup)?
             && task.running().map_err(setup)?
         {
             task.end().map_err(setup)?;
             log::success("Service ended")?;
         }
-        scheduler.delete(TASK).map_err(setup)?;
-        log::success(format!("Scheduled task {TASK} deleted"))?;
+        scheduler.delete(&path).map_err(setup)?;
+        log::success(format!("Scheduled task {path} deleted"))?;
         cliclack::outro("The service is stopped and will not start again")?;
         Ok(())
     }
 
     fn state() -> Option<Units> {
-        let exe = Self::plan().ok()?;
+        let Plan { task, exe } = Self::plan().ok()?;
         let scheduler = Scheduler::connect().ok()?;
-        Some(match scheduler.task(TASK).ok()? {
+        Some(match scheduler.task(&task).ok()? {
             None => Units::Missing,
             Some(task) if task.runs_only(&exe).ok()? => Units::Current,
             Some(_) => Units::Outdated,
@@ -138,8 +182,8 @@ impl ServiceManager for Manager {
                 return Err(unreachable(
                     socket,
                     format!(
-                        "the service did not answer within {} s of running the scheduled task \
-                         {TASK}{}",
+                        "the service did not answer within {} s of running its scheduled \
+                         task{}",
                         START_TIMEOUT.as_secs(),
                         logs_hint()
                     ),
@@ -160,8 +204,24 @@ fn scheduler() -> Result<Scheduler, CliError> {
         .map_err(|e| CliError::Setup(format!("cannot reach the task scheduler: {e}")))
 }
 
-fn setup(error: std::io::Error) -> CliError {
-    CliError::Setup(format!("the scheduled task {TASK}: {error}"))
+/// What `setup` writes: the user's task, running the service's program.
+pub(crate) struct Plan {
+    task: String,
+    exe: String,
+}
+
+/// The path of the user's scheduled task: in [`FOLDER`], named by the
+/// user's SID.
+fn task_path() -> std::io::Result<String> {
+    Ok(format!(r"{FOLDER}\{}", nowcast_platform::user_sid()?))
+}
+
+fn unnamed(error: std::io::Error) -> CliError {
+    CliError::Setup(format!("cannot name the user's scheduled task: {error}"))
+}
+
+fn setup(task: &str, error: std::io::Error) -> CliError {
+    CliError::Setup(format!("the scheduled task {task}: {error}"))
 }
 
 fn unreachable(socket: &Path, reason: String) -> CliError {
@@ -189,14 +249,18 @@ fn task_xml(exe: &str) -> String {
 /// COM objects are released before returning, never held across an await.
 fn run_task(socket: &Path) -> Result<bool, CliError> {
     let failed = |e: std::io::Error| {
-        unreachable(socket, format!("cannot run the scheduled task {TASK}: {e}"))
+        unreachable(
+            socket,
+            format!("cannot run the service's scheduled task: {e}"),
+        )
     };
+    let path = task_path().map_err(failed)?;
     let scheduler = Scheduler::connect().map_err(failed)?;
-    let Some(task) = scheduler.task(TASK).map_err(failed)? else {
+    let Some(task) = scheduler.task(&path).map_err(failed)? else {
         return Err(unreachable(
             socket,
             format!(
-                "no service answers, and the scheduled task {TASK} that starts it is missing: run nowcast setup"
+                "no service answers, and the scheduled task {path} that starts it is missing: run nowcast setup"
             ),
         ));
     };
@@ -209,8 +273,11 @@ fn run_task(socket: &Path) -> Result<bool, CliError> {
 
 /// Whether an instance of the task runs; `false` when it cannot be told.
 fn task_runs() -> bool {
+    let Ok(path) = task_path() else {
+        return false;
+    };
     Scheduler::connect()
-        .and_then(|scheduler| match scheduler.task(TASK)? {
+        .and_then(|scheduler| match scheduler.task(&path)? {
             Some(task) => task.running(),
             None => Ok(false),
         })

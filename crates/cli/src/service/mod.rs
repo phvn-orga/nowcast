@@ -3,6 +3,9 @@
 //! connecting, what a client runs when it finds no service, and what
 //! `reload` restarts.
 
+#[cfg(not(any(target_os = "linux", windows)))]
+compile_error!("nowcast supports Linux and Windows");
+#[cfg(any(target_os = "linux", windows))]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows/mod.rs")]
 mod sys;
@@ -35,6 +38,24 @@ impl Units {
     }
 }
 
+/// The parts of the commands' help that depend on the service manager,
+/// each paragraph on one line, paragraphs apart by a blank line.
+pub(crate) struct Help {
+    /// `status`: how it tells a stopped service, and when it says that
+    /// `setup` has to run.
+    pub status: &'static str,
+    /// `reload`, whole.
+    pub reload: &'static str,
+    /// `setup`'s summary.
+    pub setup: &'static str,
+    /// What `setup` writes.
+    pub setup_writes: &'static str,
+    /// `setup --remove`.
+    pub setup_remove: &'static str,
+    /// `daemon`, up to the client options it refuses.
+    pub daemon: &'static str,
+}
+
 /// The system's service manager, as the commands use it.
 pub(crate) trait ServiceManager {
     /// The service manager, as messages name it.
@@ -42,6 +63,9 @@ pub(crate) trait ServiceManager {
 
     /// What `setup` writes, outdated, as messages say it.
     const OUTDATED: &'static str;
+
+    /// The commands' help, where it depends on the service manager.
+    const HELP: Help;
 
     /// What [`ServiceManager::install`] writes, worked out first, so that a
     /// service that cannot be set up fails before any question.

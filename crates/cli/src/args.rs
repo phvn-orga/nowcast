@@ -5,6 +5,12 @@ use std::path::PathBuf;
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Parser, Subcommand};
 
+use crate::service::{Manager, ServiceManager};
+
+/// The help of the commands that depend on the service manager: what every
+/// system shares is in this file, the rest in [`ServiceManager::HELP`].
+const HELP: crate::service::Help = Manager::HELP;
+
 /// Client of the nowcast service, and the service itself (`nowcast daemon`).
 ///
 /// Exit status: 0 on success, 1 when the service answers with an error (its
@@ -129,20 +135,7 @@ pub enum Command {
         params: Option<String>,
     },
 
-    /// Print what runs: the service and its version beside this tool's, the
-    /// bricks, the sessions with their subscriptions, and the active flows
-    ///
-    /// Never starts the service: when systemd holds the socket and
-    /// nowcast.service is not running, it says the service is stopped without
-    /// connecting. It asks systemd only when the socket is not given (--socket,
-    /// NOWCAST_SOCKET).
-    ///
-    /// Says when `nowcast setup` has to run: its units are missing, or differ
-    /// from the ones this binary writes (after an upgrade, for one).
-    ///
-    /// With --json, prints {"installed": <this tool's version>, "running":
-    /// <the service's GET /v1/status answer, null when stopped>, "setup":
-    /// "current" | "outdated" | "missing", null when it cannot tell}.
+    #[command(about = STATUS, long_about = format!("{STATUS}\n\n{}\n\n{STATUS_JSON}", HELP.status))]
     Status,
 
     /// Show what the service does, as it does it, full screen
@@ -157,21 +150,7 @@ pub enum Command {
     /// for it to run again. Needs a terminal.
     Live,
 
-    /// Restart the service systemd runs, so that it runs the installed binary
-    ///
-    /// Prints the service's version before and after; it restarts even when
-    /// they are the same. Sessions see a short reconnection: systemd holds the
-    /// socket meanwhile, and clients declare their session and subscribe
-    /// again. Each flow's history is lost.
-    ///
-    /// A service stopped while systemd holds its socket is left stopped: the
-    /// next connection starts the installed binary. Refused with a socket
-    /// given (--socket, NOWCAST_SOCKET), without the units `nowcast setup`
-    /// writes, or with outdated ones: run `nowcast setup` first.
-    ///
-    /// With --json, prints {"before": <version>, "after": <version>}, a
-    /// version null when the service does not tell it, both null when the
-    /// service was stopped.
+    #[command(about = summary(HELP.reload), long_about = HELP.reload)]
     Reload,
 
     /// Enable, disable or configure a brick
@@ -184,26 +163,15 @@ pub enum Command {
         action: BricksAction,
     },
 
-    /// Let systemd start the service on the first connection, and enable native bricks
-    ///
-    /// Writes nowcast.socket and nowcast.service into
-    /// $XDG_CONFIG_HOME/systemd/user/, the service running this binary
-    /// (through Homebrew's opt path when Homebrew installed it), then enables
-    /// the socket. Run again, after an upgrade for one, it rewrites a unit
-    /// that differs and changes nothing else.
-    ///
-    /// The native bricks named are enabled. With none, in a terminal, it asks
-    /// which native bricks to enable, the enabled ones checked: unchecking
-    /// one disables it. Elsewhere it enables none. Each brick enabled goes
-    /// through its configuration, as with `nowcast bricks enable`. Any other
-    /// brick is enabled with `nowcast bricks enable`.
+    #[command(
+        about = HELP.setup,
+        long_about = format!("{}\n\n{}\n\n{SETUP_BRICKS}", HELP.setup, HELP.setup_writes),
+    )]
     Setup {
         /// Native bricks to enable, by name (claude-code)
         #[arg(conflicts_with = "remove")]
         bricks: Vec<String>,
-        /// Stop the service and remove its units instead, before
-        /// uninstalling nowcast. The bricks stay as they are.
-        #[arg(long)]
+        #[arg(long, help = HELP.setup_remove)]
         remove: bool,
     },
 
@@ -220,17 +188,10 @@ pub enum Command {
         action: Option<String>,
     },
 
-    /// Run the service, as systemd starts it on the first connection
-    ///
-    /// Listens on the socket systemd passes, otherwise binds
-    /// $XDG_RUNTIME_DIR/nowcast/nowcast.sock itself. Stops on SIGTERM or
-    /// SIGINT, and once unused for 60 s when systemd passed the socket:
-    /// NOWCAST_IDLE_TIMEOUT sets that delay in seconds, and also applies when
-    /// started by hand. Logs go to stderr, filtered by NOWCAST_LOG (default:
-    /// info).
-    ///
-    /// The client options --socket, --session and --json are refused;
-    /// NOWCAST_SOCKET and NOWCAST_SESSION are ignored.
+    #[command(
+        about = summary(HELP.daemon),
+        long_about = format!("{}\n\n{DAEMON_CLIENT_OPTIONS}", HELP.daemon),
+    )]
     Daemon,
 }
 
@@ -276,6 +237,28 @@ pub enum BricksAction {
         /// The brick's name
         brick: String,
     },
+}
+
+const STATUS: &str = "Print what runs: the service and its version beside this tool's, the \
+                      bricks, the sessions with their subscriptions, and the active flows";
+
+const STATUS_JSON: &str = "With --json, prints {\"installed\": <this tool's version>, \
+                           \"running\": <the service's GET /v1/status answer, null when \
+                           stopped>, \"setup\": \"current\" | \"outdated\" | \"missing\", null \
+                           when it cannot tell}.";
+
+const SETUP_BRICKS: &str = "The native bricks named are enabled. With none, in a terminal, it \
+                            asks which native bricks to enable, the enabled ones checked: \
+                            unchecking one disables it. Elsewhere it enables none. Each brick \
+                            enabled goes through its configuration, as with `nowcast bricks \
+                            enable`. Any other brick is enabled with `nowcast bricks enable`.";
+
+const DAEMON_CLIENT_OPTIONS: &str = "The client options --socket, --session and --json are \
+                                     refused; NOWCAST_SOCKET and NOWCAST_SESSION are ignored.";
+
+/// The first paragraph of `help`, the summary `-h` shows.
+fn summary(help: &'static str) -> &'static str {
+    help.split_once("\n\n").map_or(help, |(summary, _)| summary)
 }
 
 /// The client options `daemon` refuses, as they were written on the command

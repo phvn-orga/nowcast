@@ -15,7 +15,7 @@ use std::process::Command;
 use cliclack::log;
 use nowcast_daemon::{SERVICE_UNIT, SOCKET_UNIT};
 
-use super::{ServiceManager, Units};
+use super::{Help, ServiceManager, Units};
 use crate::client::Client;
 use crate::error::CliError;
 
@@ -30,6 +30,44 @@ pub(crate) struct Manager;
 impl ServiceManager for Manager {
     const NAME: &'static str = "systemd";
     const OUTDATED: &'static str = "the systemd units are outdated";
+
+    const HELP: Help = Help {
+        status: "Never starts the service: when systemd holds the socket and nowcast.service is \
+                 not running, it says the service is stopped without connecting. It asks systemd \
+                 only when the socket is not given (--socket, NOWCAST_SOCKET).\n\
+                 \n\
+                 Says when `nowcast setup` has to run: its units are missing, or differ from the \
+                 ones this binary writes (after an upgrade, for one).",
+        reload: "Restart the service systemd runs, so that it runs the installed binary\n\
+                 \n\
+                 Prints the service's version before and after; it restarts even when they are \
+                 the same. Sessions see a short reconnection: systemd holds the socket meanwhile, \
+                 and clients declare their session and subscribe again. Each flow's history is \
+                 lost.\n\
+                 \n\
+                 A service stopped while systemd holds its socket is left stopped: the next \
+                 connection starts the installed binary. Refused with a socket given (--socket, \
+                 NOWCAST_SOCKET), without the units `nowcast setup` writes, or with outdated \
+                 ones: run `nowcast setup` first.\n\
+                 \n\
+                 With --json, prints {\"before\": <version>, \"after\": <version>}, a version \
+                 null when the service does not tell it, both null when the service was stopped.",
+        setup: "Let systemd start the service on the first connection, and enable native bricks",
+        setup_writes: "Writes nowcast.socket and nowcast.service into \
+                       $XDG_CONFIG_HOME/systemd/user/, the service running this binary (through \
+                       Homebrew's opt path when Homebrew installed it), then enables the socket. \
+                       Run again, after an upgrade for one, it rewrites a unit that differs and \
+                       changes nothing else.",
+        setup_remove: "Stop the service and remove its units instead, before uninstalling \
+                       nowcast. The bricks stay as they are",
+        daemon: "Run the service, as systemd starts it on the first connection\n\
+                 \n\
+                 Listens on the socket systemd passes, otherwise binds \
+                 $XDG_RUNTIME_DIR/nowcast/nowcast.sock itself. Stops on SIGTERM or SIGINT, and \
+                 once unused for 60 s when systemd passed the socket: NOWCAST_IDLE_TIMEOUT sets \
+                 that delay in seconds, and also applies when started by hand. Logs go to \
+                 stderr, filtered by NOWCAST_LOG (default: info).",
+    };
 
     /// Where the units go, the path the service runs from, and the units.
     type Plan = (PathBuf, String, UnitFiles);

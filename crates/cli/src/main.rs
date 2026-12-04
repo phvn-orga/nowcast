@@ -1,6 +1,7 @@
 //! `nowcast`, the command-line client of the nowcast service: `watch`, `get`,
 //! `refresh`, `input`, `subscribe`, `status`, `live`, `reload`, which restarts the
-//! service, and `setup`, which installs the service's systemd units.
+//! service, and `setup`, which has the system's service manager start the
+//! service (systemd on Linux, the task scheduler on Windows).
 //! `nowcast daemon` runs the service itself, from the `nowcast-daemon`
 //! library: one binary to install, at one version.
 //!
