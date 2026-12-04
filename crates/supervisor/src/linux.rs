@@ -3,6 +3,7 @@
 
 use std::io;
 
+use nowcast_traits::BrickDeclaration;
 use nowcast_types::BrickName;
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -18,7 +19,7 @@ use crate::system::BrickGroup;
 pub(crate) struct Group(Option<Pid>);
 
 impl BrickGroup for Group {
-    fn command(program: &str) -> io::Result<Command> {
+    fn command(program: &str, _brick: &BrickDeclaration) -> io::Result<Command> {
         let mut command = if program == SELF {
             // Resolved by the kernel at exec, in the forked service: the
             // service's own binary, even once an upgrade has replaced the file.

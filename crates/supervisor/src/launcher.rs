@@ -23,15 +23,15 @@ pub const SELF: &str = "nowcast";
 
 /// Launches bricks as child processes speaking the brick protocol over their
 /// standard input and output. A command whose program is [`SELF`] runs the
-/// service's own executable. Each line of their standard error becomes an
-/// `info` event of the brick, for the journal; a line over 8 KiB is logged
-/// in pieces of 8 KiB.
+/// service's own executable (on Windows, the `nowcast.exe` beside it). Each
+/// line of their standard error becomes an `info` event of the brick, for
+/// the journal; a line over 8 KiB is logged in pieces of 8 KiB.
 ///
-/// Each brick runs in its own group (a process group on Linux), which
-/// terminating and killing reach: a brick launched through a wrapper
-/// (`sh -c`, `npx`, `uv run`) stops with everything it started. Once the
-/// brick's process has exited, what is left in its group is killed, so that
-/// a relaunch never meets an earlier instance.
+/// Each brick runs in its own group (a process group on Linux, a job object
+/// on Windows), which terminating and killing reach: a brick launched
+/// through a wrapper (`sh -c`, `npx`, `uv run`) stops with everything it
+/// started. Once the brick's process has exited, what is left in its group
+/// is killed, so that a relaunch never meets an earlier instance.
 ///
 /// The connection's `from_brick` closes once the process has exited, so that
 /// its end means the process is gone. The exit ends the output even if
@@ -78,7 +78,9 @@ impl BrickLauncher for ProcessLauncher {
         let (program, args) = brick.command.split_first().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "the brick's command is empty")
         })?;
-        let mut child = Group::command(program)?
+        let not_started = |e: io::Error| why_not_started(e, program, brick);
+        let mut child = Group::command(program, brick)
+            .map_err(not_started)?
             .args(args)
             .current_dir(&brick.dir)
             .envs(&brick.env)
@@ -87,7 +89,7 @@ impl BrickLauncher for ProcessLauncher {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| why_not_started(e, program, brick))?;
+            .map_err(not_started)?;
         let piped = "the standard streams are piped";
         let stdin = child.stdin.take().expect(piped);
         let stdout = child.stdout.take().expect(piped);
@@ -126,19 +128,15 @@ impl BrickLauncher for ProcessLauncher {
 /// act on. A bare name is looked up in the `PATH` the brick's environment
 /// sets, otherwise the service's: the one the message names.
 fn why_not_started(e: io::Error, program: &str, brick: &BrickDeclaration) -> io::Error {
-    let bare = !program.contains('/') && program != SELF;
+    let has_dir = program.chars().any(std::path::is_separator);
+    let bare = !has_dir && program != SELF;
     // A missing working directory fails the same way as a missing program.
     let message = if !brick.dir.is_dir() {
         format!("cannot run in {}: {e}", brick.dir.display())
     } else {
         match e.kind() {
             io::ErrorKind::NotFound => {
-                let path = bare.then(|| match brick.env.get("PATH") {
-                    Some(path) => path.clone(),
-                    None => std::env::var_os("PATH")
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                });
+                let path = bare.then(|| search_path(brick));
                 // A program that exists fails the same way when what runs it
                 // (its #! line, or its dynamic loader) is missing.
                 let exists = match &path {
@@ -146,7 +144,7 @@ fn why_not_started(e: io::Error, program: &str, brick: &BrickDeclaration) -> io:
                         SystemPrograms.find(program, path, &brick.dir),
                         Ok(Lookup::Found(_) | Lookup::NotExecutable(_))
                     ),
-                    None => program.contains('/') && brick.dir.join(program).is_file(),
+                    None => has_dir && brick.dir.join(program).is_file(),
                 };
                 match path {
                     _ if exists => format!(
@@ -162,6 +160,17 @@ fn why_not_started(e: io::Error, program: &str, brick: &BrickDeclaration) -> io:
         }
     };
     io::Error::new(e.kind(), message)
+}
+
+/// The `PATH` a bare program name is looked up in: the one the brick's
+/// environment sets, otherwise the service's.
+pub(crate) fn search_path(brick: &BrickDeclaration) -> String {
+    match brick.env.get("PATH") {
+        Some(path) => path.clone(),
+        None => std::env::var_os("PATH")
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
 }
 
 /// Writes the service's messages until the supervisor drops its sender,
