@@ -19,10 +19,10 @@ type Handle = <Process as SystemProcess>::Handle;
 /// connected process, and watches the anchor's death through the process it
 /// holds.
 ///
-/// On Linux, 6.5 or later (`SO_PEERPIDFD`). [`Identity::identify`] fails
-/// with [`io::ErrorKind::Unsupported`] on an older kernel or a system not yet
-/// supported, and with [`io::ErrorKind::NotFound`] when the connected process
-/// has already exited.
+/// On Linux, 6.5 or later (`SO_PEERPIDFD`); on Windows, 10 1803 or later
+/// (`AF_UNIX`). [`Identity::identify`] fails with
+/// [`io::ErrorKind::Unsupported`] on an older Linux kernel, and with
+/// [`io::ErrorKind::NotFound`] when the connected process has already exited.
 pub struct PeerIdentity {
     kinds: Box<dyn Fn() -> Vec<ClientKind> + Send + Sync>,
     matcher: Mutex<Option<Compiled>>,

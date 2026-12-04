@@ -8,8 +8,9 @@
 //! which signals its death.
 //!
 //! What reads the system is behind one interface, with a module per system:
-//! on Linux, a pidfd from the kernel (`SO_PEERPIDFD`) and `/proc`. Matching
-//! the kinds and issuing the anchors are written once.
+//! on Linux, a pidfd from the kernel (`SO_PEERPIDFD`) and `/proc`; on
+//! Windows, the pid from the socket (`SIO_AF_UNIX_GETPEERPID`) and a process
+//! handle. Matching the kinds and issuing the anchors are written once.
 //!
 //! The client kinds are read again for each connection, so that a kind the
 //! user changes while the service runs applies from the next connection.
@@ -18,8 +19,7 @@
 //! authenticate them: a program of that user can launch an agent or replace
 //! its executable (`00-cadrage.md`, the accepted security limit).
 //!
-//! Linux 6.5 or later. Not yet written for Windows, where identifying a
-//! connection fails with [`std::io::ErrorKind::Unsupported`].
+//! Linux 6.5 or later, Windows 10 1803 or later.
 
 mod kinds;
 mod peer;

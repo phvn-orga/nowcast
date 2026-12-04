@@ -17,6 +17,10 @@ pub(crate) trait SystemProcess: Sized {
     /// needed, as long as it is an anchor.
     type Handle: Send + Sync + 'static;
 
+    /// Whether executable paths are compared without regard to case, as the
+    /// system's file names are.
+    const EXE_IGNORES_CASE: bool;
+
     /// The process connected on `socket`, the one that called `connect`.
     ///
     /// Fails with [`io::ErrorKind::NotFound`] when that process has already
