@@ -5,12 +5,13 @@ name: Release
 #
 # Nothing shows before all is validated: the run builds the static binary in
 # the release container, packages it, and installs the formula from the local
-# archive. It then publishes the release whole (a draft completed, then
-# published, which creates the tag), and only then points the Homebrew formula
-# at it, through a pull request set to merge itself once its checks pass. GitHub
-# holds the runs of a pull request opened with GITHUB_TOKEN until a maintainer
-# approves them: that approval is the one step by hand, and the run does not
-# wait for it.
+# archive; on Windows, it builds and packages nowcast.exe and nowcastd.exe,
+# which the formula does not concern. It then publishes the release whole (a
+# draft completed, then published, which creates the tag), and only then
+# points the Homebrew formula at it, through a pull request set to merge itself
+# once its checks pass. GitHub holds the runs of a pull request opened with
+# GITHUB_TOKEN until a maintainer approves them: that approval is the one step
+# by hand, and the run does not wait for it.
 #
 # Run again (Re-run, or `gh workflow run release.yml`), it validates again,
 # keeps a release already published, and redoes the formula.
@@ -163,8 +164,71 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  # nowcast.exe and nowcastd.exe, the service without a console that the
+  # scheduled task runs, with the C runtime linked statically: nothing else
+  # to install.
+  build-windows:
+    needs: version
+    if: github.event_name == 'pull_request' || needs.version.outputs.release == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      archive: ${{ steps.package.outputs.archive }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -Ctarget-feature=+crt-static
+        run: |
+          # The toolchain the release container pins.
+          toolchain=$(sed -n 's/^FROM rust:\([0-9.]*\)-.*$/\1/p' build/release.Dockerfile)
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal --target "$TARGET"
+          cargo "+$toolchain" build --locked -p nowcast-cli --target "$TARGET" --profile dist
+      - name: Package
+        id: package
+        run: |
+          bin="target/$TARGET/dist"
+          test "$("$bin/nowcast.exe" --version)" = "nowcast $VERSION"
+          # Neither program may load the C runtime's DLLs: it is linked in.
+          vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+          dumpbin=$("$vswhere" -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | head -n 1)
+          for exe in nowcast.exe nowcastd.exe; do
+            "$dumpbin" -nologo -dependents "$bin/$exe" | tee "$RUNNER_TEMP/$exe.txt"
+            if grep -qiE 'vcruntime|msvcp|ucrtbase|api-ms-win-crt' "$RUNNER_TEMP/$exe.txt"; then
+              echo "::error::$exe loads the C runtime's DLLs: it must be linked statically"
+              exit 1
+            fi
+          done
+          name="nowcast-v$VERSION-$TARGET"
+          mkdir -p "dist/$name"
+          cp "$bin/nowcast.exe" "$bin/nowcastd.exe" README.md "dist/$name/"
+          # Windows' own tar writes a zip, its format told by the suffix. The
+          # checksum line is written as on Linux, which sha256sum here marks
+          # with a `*`.
+          (cd dist && "$SYSTEMROOT/System32/tar.exe" -a -cf "$name.zip" "$name" &&
+            echo "$(sha256sum < "$name.zip" | cut -d ' ' -f 1)  $name.zip" > "$name.zip.sha256")
+          ls -l "dist/$name" "dist/$name.zip"
+          echo "archive=$name.zip" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-windows
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+
   publish:
-    needs: [version, build]
+    needs: [version, build, build-windows]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -175,11 +239,14 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
       ARCHIVE: ${{ needs.build.outputs.archive }}
+      WINDOWS_ARCHIVE: ${{ needs.build-windows.outputs.archive }}
       SHA: ${{ needs.build.outputs.sha }}
     steps:
+      # The Linux archive and the Windows one, in a single directory.
       - uses: actions/download-artifact@v8
         with:
-          name: dist
+          pattern: dist*
+          merge-multiple: true
           path: ${{ runner.temp }}/dist
       - name: Publish the release whole
         run: |
@@ -199,7 +266,8 @@ jobs:
           # Completed as a draft, then published: the tag, on the commit the
           # binary was built from, appears only with the whole release.
           if ! gh release create "$tag" --draft --target "$SHA" --title "nowcast $VERSION" "${flags[@]}" \
-              "$RUNNER_TEMP/dist/$ARCHIVE" "$RUNNER_TEMP/dist/$ARCHIVE.sha256" ||
+              "$RUNNER_TEMP/dist/$ARCHIVE" "$RUNNER_TEMP/dist/$ARCHIVE.sha256" \
+              "$RUNNER_TEMP/dist/$WINDOWS_ARCHIVE" "$RUNNER_TEMP/dist/$WINDOWS_ARCHIVE.sha256" ||
             ! gh release edit "$tag" --draft=false; then
             gh release delete "$tag" --yes --cleanup-tag || true
             echo "::error::$tag could not be published: nothing is left of it"
