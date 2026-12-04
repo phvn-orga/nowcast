@@ -163,7 +163,9 @@ function marked<R extends { deny?: string; isError?: true }>($: $, file: string,
 function writtenIn(command: string, cwd: string | undefined, home: string | undefined): Wrote {
   const { paths, elsewhere } = commandWrites(command, cwd, home)
   if (elsewhere) return EVERYWHERE
-  return root => paths.some(path => path === root || path.startsWith(`${root}/`) || root.startsWith(`${path}/`) || path === '/')
+  // A root (`/`, `C:/`) already ends with its separator.
+  return root =>
+    paths.some(path => path === root || path.startsWith(`${root}/`) || root.startsWith(path.endsWith('/') ? path : `${path}/`))
 }
 
 /** Reads the session's directory again after a call of the main loop; the call's result unchanged. */
