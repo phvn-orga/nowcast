@@ -105,7 +105,16 @@ impl Connection for SystemConnection {
         check_length(path)?;
         // Blocking, but brief: a local connect completes once the connection
         // is queued, without waiting for the listener to accept it.
-        Self::new(UnixStream::connect(path)?)
+        let stream = UnixStream::connect(path).map_err(|e| match path.parent() {
+            // Windows answers `WSAENETDOWN` when the directory is missing,
+            // where Linux says the path is not found.
+            Some(dir) if e.kind() == io::ErrorKind::NetworkDown && !dir.exists() => io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} does not exist", dir.display()),
+            ),
+            _ => e,
+        })?;
+        Self::new(stream)
     }
 
     fn peer(&self) -> PeerSocket<'_> {
@@ -630,6 +639,14 @@ mod tests {
         assert!(path.exists());
         let error = SystemConnection::connect(&path).await.unwrap_err();
         assert!(stopped.contains(&error.kind()), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_socket_in_a_missing_directory_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing").join("nowcast.sock");
+        let error = SystemConnection::connect(&path).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error:?}");
     }
 
     #[tokio::test]
