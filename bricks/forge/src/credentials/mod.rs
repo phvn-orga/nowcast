@@ -2,7 +2,7 @@
 //! the brick's configuration ([`crate::configure()`]): the forge's CLI, or a
 //! token they give. The choice is kept in the brick's own configuration file,
 //! which holds no secret; a token goes to the system keyring (the Secret
-//! Service on Linux). Only the chosen source is read, and nothing chosen
+//! Service on Linux, the Credential Manager on Windows). Only the chosen source is read, and nothing chosen
 //! gives no token.
 
 use std::future::Future;
@@ -35,8 +35,6 @@ impl Forge {
     pub const ALL: [Self; 2] = [Self::GitHub, Self::Azure];
 
     /// Its table in the configuration file, and its keyring attribute.
-    // Read by the Linux keyring only, until the Windows one is written.
-    #[allow(dead_code)]
     pub const fn key(self) -> &'static str {
         match self {
             Self::GitHub => "github",
