@@ -22,6 +22,7 @@ use nowcast_types::QualifiedFlowId;
 use nowcast_types::{BrickName, Event, EventId, StreamEvent, SubscriptionId};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
@@ -49,6 +50,15 @@ fn started_at() -> SystemTime {
 }
 
 fn start_with<I: Identity>(identity: I, mode: ProbeMode) -> Harness<I> {
+    start_stopping(identity, mode, None)
+}
+
+/// A server notifying `stop` when a client asks it to stop.
+fn start_stopping<I: Identity>(
+    identity: I,
+    mode: ProbeMode,
+    stop: Option<Arc<Notify>>,
+) -> Harness<I> {
     let router = Arc::new(FakeRouter::new());
     let supervisor = Arc::new(FakeSupervisor::new(router.clone()));
     let discovery = Arc::new(FakeDiscovery::new());
@@ -70,6 +80,7 @@ fn start_with<I: Identity>(identity: I, mode: ProbeMode) -> Harness<I> {
         sessions: Arc::new(FakeSessions::new()),
         started_at: started_at(),
         validators: Default::default(),
+        stop,
     };
     let task = tokio::spawn(server.serve(listener));
     Harness {
@@ -279,6 +290,34 @@ fn the_service_tells_its_version_start_and_path_without_a_session() {
                 "path": path,
             })
         );
+    });
+}
+
+#[test]
+fn a_server_without_a_stop_has_no_stop_route() {
+    run(async {
+        let harness = start(ProbeMode::Ready);
+        for method in ["POST", "GET"] {
+            request(&harness, method, "/v1/service/stop", "")
+                .await
+                .error(404, "not_found");
+        }
+    });
+}
+
+#[test]
+fn a_stop_request_needs_no_session_and_notifies_the_stop() {
+    run(async {
+        let stop = Arc::new(Notify::new());
+        let harness = start_stopping(FakeIdentity::new(), ProbeMode::Ready, Some(stop.clone()));
+        let response = request(&harness, "GET", "/v1/service/stop", "").await;
+        response.error(405, "method_not_allowed");
+        assert_eq!(response.headers["allow"], "POST");
+        let response = request(&harness, "POST", "/v1/service/stop", "").await;
+        assert_eq!(response.status, 202, "{:?}", response.body);
+        timeout(Duration::from_secs(5), stop.notified())
+            .await
+            .expect("the stop is notified");
     });
 }
 
@@ -1049,6 +1088,7 @@ fn an_anchor_dying_while_its_brick_resolves_keeps_no_subscription() {
             sessions,
             started_at: SystemTime::now(),
             validators: Default::default(),
+            stop: None,
         };
         let task = tokio::spawn(server.serve(SystemListener::bind(&socket).unwrap()));
         let declared = send(&socket, "PUT", "/v1/session", &[], r#"{"id":"s"}"#).await;
@@ -1175,6 +1215,7 @@ fn an_anchor_dying_while_its_stream_opens_gets_no_stream() {
             sessions,
             started_at: SystemTime::now(),
             validators: Default::default(),
+            stop: None,
         };
         let task = tokio::spawn(server.serve(SystemListener::bind(&socket).unwrap()));
         let declared = send(&socket, "PUT", "/v1/session", &[], r#"{"id":"s"}"#).await;

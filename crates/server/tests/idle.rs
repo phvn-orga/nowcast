@@ -60,6 +60,7 @@ fn serve(listener: SystemListener, socket: PathBuf, dir: TempDir, idle: Duration
         sessions: Arc::new(FakeSessions::new()),
         started_at: SystemTime::now(),
         validators: Default::default(),
+        stop: None,
     };
     let task = tokio::spawn(server.serve_until_idle(listener, idle));
     Harness {
@@ -290,6 +291,7 @@ async fn serve_runs_whatever_the_idle_time() {
         sessions: Arc::new(FakeSessions::new()),
         started_at: SystemTime::now(),
         validators: Default::default(),
+        stop: None,
     };
     let task = tokio::spawn(server.serve(listener));
     sleep(IDLE * 2).await;

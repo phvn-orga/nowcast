@@ -1,5 +1,6 @@
 //! `nowcast setup`: has the system's service manager start the service (on
-//! Linux, systemd on the first connection), and enables the native bricks
+//! Linux, systemd on the first connection; on Windows, a scheduled task the
+//! clients run), and enables the native bricks
 //! chosen. `nowcast setup --remove` undoes the service manager's part.
 
 use std::io::{self, IsTerminal};
@@ -93,6 +94,6 @@ fn choose() -> Result<Option<Vec<(&'static Native, bool)>>, CliError> {
 
 /// Stops the service and removes what `setup` installed. The bricks stay as
 /// they are.
-pub fn remove() -> Result<(), CliError> {
-    Manager::remove()
+pub fn remove(client: &dyn Fn() -> Result<Client, CliError>) -> Result<(), CliError> {
+    Manager::remove(client)
 }

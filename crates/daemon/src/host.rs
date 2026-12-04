@@ -6,12 +6,18 @@ use std::future::Future;
 use std::io;
 
 use nowcast_platform::ServiceSocket;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
 
 /// Where the service's logs go.
 pub(crate) enum Logs {
     /// To stderr. `stamped` when what collects it stamps each line itself,
     /// the lines then carrying no time of their own.
     Stderr { stamped: bool },
+    /// To files, for a service with no stderr to write to: a panic is
+    /// logged there too, having nowhere else to go.
+    // Built on Windows only.
+    #[allow(dead_code)]
+    Files(BoxMakeWriter),
 }
 
 /// How the service is started and stopped on this system.
@@ -33,4 +39,8 @@ pub(crate) trait Host {
     /// The stop requests, heard from this call on: resolves at the first.
     /// Call it inside the runtime, before serving, so that none is missed.
     fn stop_requests() -> io::Result<impl Future<Output = ()>>;
+
+    /// Whether a client may ask the service to stop over the socket
+    /// (`POST /v1/service/stop`): where nothing else can ask it gracefully.
+    fn stops_on_request() -> bool;
 }

@@ -57,6 +57,11 @@ impl Host for System {
             }
         })
     }
+
+    /// Never: systemd stops it with `SIGTERM`.
+    fn stops_on_request() -> bool {
+        false
+    }
 }
 
 /// Whether stderr is connected to the journal: systemd then sets

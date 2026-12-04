@@ -25,6 +25,7 @@ use nowcast_types::{
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
@@ -38,6 +39,9 @@ use crate::validators::Validators;
 /// The largest request body read, in bytes. Requests carry a session id or a
 /// subscription, far below it.
 pub const MAX_BODY: usize = 64 * 1024;
+
+/// The path of the stop route, which a server without a stop leaves out.
+const STOP_PATH: &str = "/v1/service/stop";
 
 /// The pause after a failed `accept` (for example, out of file descriptors),
 /// so that the loop does not spin.
@@ -60,6 +64,10 @@ pub struct Server<R, Su, D, I, Se> {
     pub started_at: SystemTime,
     /// The compiled schemas of accepted types: [`Validators::default`].
     pub validators: Validators,
+    /// Notified by `POST /v1/service/stop`, for a service that stops when a
+    /// client asks it to. `None` leaves the route out: it answers `404`, as
+    /// any path no route has.
+    pub stop: Option<Arc<Notify>>,
 }
 
 #[derive(Deserialize)]
@@ -230,6 +238,10 @@ where
         request: Request<Incoming>,
     ) -> Result<Response<Body>, HttpError> {
         let (parts, body) = request.into_parts();
+        // Without a stop to notify, the stop route is no route at all.
+        if self.stop.is_none() && parts.uri.path() == STOP_PATH {
+            return Err(HttpError::not_found());
+        }
         let route = Route::parse(&parts.method, parts.uri.path())?;
         let (anchor, process) = anchor.map_err(|e| {
             HttpError::internal(format!("cannot identify the connected process: {e}"))
@@ -237,13 +249,20 @@ where
         // What the service says of itself belongs to no session.
         if !matches!(
             route,
-            Route::Session | Route::Service | Route::Status | Route::Observe
+            Route::Session | Route::Service | Route::Stop | Route::Status | Route::Observe
         ) && self.sessions.current(anchor).is_none()
         {
             return Err(HttpError::session_required());
         }
         match route {
             Route::Service => Ok(json(StatusCode::OK, service(self.started_at)?.to_string())),
+            Route::Stop => {
+                tracing::info!("a client asked the service to stop");
+                if let Some(stop) = &self.stop {
+                    stop.notify_one();
+                }
+                Ok(empty(StatusCode::ACCEPTED))
+            }
             Route::Status => self.status(),
             Route::Session => {
                 let DeclareSession { id, replace } = read_json(body).await?;

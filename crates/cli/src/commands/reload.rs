@@ -1,8 +1,10 @@
-//! `nowcast reload`: restarts the service systemd runs, so that it runs the
-//! installed binary, and prints its version before and after.
+//! `nowcast reload`: restarts the service the system's service manager runs,
+//! so that it runs the installed binary, and prints its version before and
+//! after.
 //!
 //! The clients take back what a restart loses (the session, the
-//! subscriptions) as after an idle stop; systemd holds the socket meanwhile.
+//! subscriptions) as after an idle stop; systemd holds the socket meanwhile,
+//! and on Windows the clients start the service again if it is not yet.
 
 use std::io::Write;
 use std::time::Duration;
@@ -35,14 +37,16 @@ pub async fn reload(
     match Manager::state() {
         Some(Units::Current) => {}
         Some(Units::Outdated) => {
-            return Err(CliError::Setup(
-                "the systemd units are outdated: run nowcast setup, then nowcast reload".into(),
-            ));
+            return Err(CliError::Setup(format!(
+                "{}: run nowcast setup, then nowcast reload",
+                Manager::OUTDATED
+            )));
         }
         Some(Units::Missing) | None => {
-            return Err(CliError::Setup(
-                "systemd does not run the service: run nowcast setup".into(),
-            ));
+            return Err(CliError::Setup(format!(
+                "{} does not run the service: run nowcast setup",
+                Manager::NAME
+            )));
         }
     }
     if Manager::waiting() {
@@ -61,7 +65,7 @@ pub async fn reload(
         .ok()
         .and_then(Result::ok)
         .flatten();
-    Manager::restart()?;
+    Manager::restart(client).await?;
     let after = client
         .service_version()
         .await
@@ -79,11 +83,12 @@ pub async fn reload(
     Ok(())
 }
 
-/// `error`, from the service after systemd restarted it, saying so and which
-/// version ran `before`.
+/// `error`, from the service after the service manager restarted it, saying
+/// so and which version ran `before`.
 fn restarted(error: CliError, before: Option<&str>) -> CliError {
     let note = format!(
-        "systemd restarted the service, which ran {}",
+        "{} restarted the service, which ran {}",
+        Manager::NAME,
         before.unwrap_or(UNKNOWN)
     );
     match error {
