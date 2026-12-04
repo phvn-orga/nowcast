@@ -25,17 +25,18 @@ use tokio_util::compat::{Compat, FuturesAsyncReadCompatExt};
 use uds_windows::{UnixListener, UnixStream};
 use windows_sys::Win32::Foundation::{ERROR_SUCCESS, FALSE, HLOCAL, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
+    SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
     ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    TOKEN_INFORMATION_CLASS, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenOwner, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FileAttributeTagInfo, GetFileInformationByHandle,
-    GetFileInformationByHandleEx,
+    GetFileInformationByHandleEx, READ_CONTROL,
 };
 use windows_sys::Win32::System::SystemServices::IO_REPARSE_TAG_AF_UNIX;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -192,7 +193,7 @@ pub struct ServiceSocket {
 
 impl ServiceSocket {
     /// Binds `path` in a directory only the user can enter, created if
-    /// missing. The socket file inherits the directory's access list, and
+    /// missing, and refused if another user owns it. The socket file inherits the directory's access list, and
     /// Windows asks for write access to it to connect. The file is removed
     /// once the [`BoundFile`] that [`ServiceSocket::listen`] returns is
     /// dropped.
@@ -203,13 +204,7 @@ impl ServiceSocket {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
         }
-        // A link or a junction is not a directory here.
-        if !fs::symlink_metadata(dir)?.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("{} is not a directory", dir.display()),
-            ));
-        }
+        check_socket_dir(dir)?;
         // Set on a directory that already existed too, as Linux sets its mode.
         restrict_to_user(dir)?;
         remove_stale(path)?;
@@ -275,6 +270,66 @@ fn check_length(path: &Path) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Refuses a socket directory that is a link or a junction, or not a
+/// directory of the user, as Linux does: whoever owns it can open it to
+/// others. A directory of the user is owned by the user, or by the default
+/// owner of the process's token, which an elevated process gives what it
+/// creates (the Administrators group).
+fn check_socket_dir(dir: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(dir)?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not a directory", dir.display()),
+        ));
+    }
+    let owner = owner_sid(dir)?;
+    if owner != token_sid(TokenUser)? && owner != token_sid(TokenOwner)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "{0} is owned by another user: make it yours (takeown /f \"{0}\" from an \
+                 administrator prompt), or set NOWCAST_SOCKET to a path in a directory of yours",
+                dir.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// The SID of the owner of `path`, a link itself rather than its target, as
+/// a string.
+fn owner_sid(path: &Path) -> io::Result<String> {
+    let file = OpenOptions::new()
+        .access_mode(READ_CONTROL)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let mut owner: PSID = ptr::null_mut();
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: the handle is open for as long as `file` lives, and the two
+    // outputs asked for are valid for writes.
+    let status = unsafe {
+        GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    // Frees the descriptor `owner` points into once dropped, after the read.
+    let descriptor = Descriptor(descriptor);
+    // SAFETY: `owner` points into `descriptor`, alive until the call returns.
+    let sid = unsafe { sid_string(owner) };
+    drop(descriptor);
+    sid
 }
 
 /// Removes a socket file left by a service that did not exit cleanly.
@@ -400,6 +455,12 @@ fn user_only_sddl() -> io::Result<String> {
 
 /// The SID of the user running the process, as a string.
 fn user_sid() -> io::Result<String> {
+    token_sid(TokenUser)
+}
+
+/// A SID of the process's token, as a string: its user ([`TokenUser`]), or
+/// the default owner of what it creates ([`TokenOwner`]).
+fn token_sid(class: TOKEN_INFORMATION_CLASS) -> io::Result<String> {
     let mut raw = ptr::null_mut();
     // SAFETY: the pseudo-handle of the process needs no closing, and `raw`
     // is valid for writes.
@@ -411,22 +472,14 @@ fn user_sid() -> io::Result<String> {
     let mut len = 0;
     // SAFETY: a null buffer of size 0 asks for the size needed; the call
     // fails, giving it.
-    unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            TokenUser,
-            ptr::null_mut(),
-            0,
-            &mut len,
-        )
-    };
-    // `u64`s keep the buffer aligned for `TOKEN_USER`.
+    unsafe { GetTokenInformation(token.as_raw_handle(), class, ptr::null_mut(), 0, &mut len) };
+    // `u64`s keep the buffer aligned for `TOKEN_USER` and `TOKEN_OWNER`.
     let mut buffer = vec![0u64; (len as usize).div_ceil(size_of::<u64>())];
     // SAFETY: `buffer` is valid for writes of `len` bytes.
     let ok = unsafe {
         GetTokenInformation(
             token.as_raw_handle(),
-            TokenUser,
+            class,
             buffer.as_mut_ptr().cast(),
             len,
             &mut len,
@@ -435,11 +488,27 @@ fn user_sid() -> io::Result<String> {
     if ok == FALSE {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: the call filled the aligned buffer with a `TOKEN_USER`, whose
-    // SID points into the buffer.
-    let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    // SAFETY: the call filled the aligned buffer with the structure of
+    // `class`, whose SID points into the buffer.
+    let sid = unsafe {
+        if class == TokenOwner {
+            (*buffer.as_ptr().cast::<TOKEN_OWNER>()).Owner
+        } else {
+            (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid
+        }
+    };
+    // SAFETY: `sid` points into `buffer`, alive until the call returns.
+    unsafe { sid_string(sid) }
+}
+
+/// `sid` as a string.
+///
+/// # Safety
+///
+/// `sid` points to a valid SID.
+unsafe fn sid_string(sid: PSID) -> io::Result<String> {
     let mut text: PWSTR = ptr::null_mut();
-    // SAFETY: `sid` is valid while `buffer` lives, and `text` is valid for
+    // SAFETY: `sid` is valid per the contract, and `text` is valid for
     // writes.
     if unsafe { ConvertSidToStringSidW(sid, &mut text) } == FALSE {
         return Err(io::Error::last_os_error());
@@ -743,6 +812,26 @@ mod tests {
         let _other = UnixListener::bind(&path).unwrap();
         drop(bound);
         assert!(UnixStream::connect(&path).is_ok());
+    }
+
+    #[test]
+    fn a_socket_directory_of_the_user_is_accepted() {
+        let root = tempfile::tempdir().unwrap();
+        check_socket_dir(root.path()).unwrap();
+    }
+
+    #[test]
+    fn a_socket_directory_another_account_owns_is_refused_saying_what_to_do() {
+        // The system's directory, owned by TrustedInstaller; only read here.
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let system = Path::new(&system);
+        assert_ne!(owner_sid(system).unwrap(), user_sid().unwrap());
+        let error = check_socket_dir(system).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        let message = error.to_string();
+        assert!(message.contains("is owned by another user"), "{message}");
+        assert!(message.contains("takeown /f"), "{message}");
+        assert!(message.contains("NOWCAST_SOCKET"), "{message}");
     }
 
     #[test]
