@@ -72,7 +72,7 @@ Each release holds `nowcast-v<version>-x86_64-pc-windows-msvc.zip` and its `.sha
 nowcast setup
 ```
 
-`nowcast setup` registers the scheduled task `nowcast`, which runs `nowcastd.exe`, the service without a console, and offers the native bricks to enable. It needs no administrator rights. Windows does not start the service by itself: a client that finds it stopped runs the task, then connects.
+`nowcast setup` registers the user's scheduled task, `\nowcast\<the user's SID>`, which runs `nowcastd.exe`, the service without a console, and offers the native bricks to enable. It needs no administrator rights. Windows does not start the service by itself: a client that finds it stopped runs the task, then connects.
 
 ### From source
 
