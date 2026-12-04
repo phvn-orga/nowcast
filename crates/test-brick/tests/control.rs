@@ -1,6 +1,9 @@
 //! The test brick process driven over its control socket, the test playing
 //! the service on its standard input and output.
 
+// The control socket is a Unix socket.
+#![cfg(unix)]
+
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
