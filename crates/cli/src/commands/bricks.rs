@@ -148,7 +148,7 @@ fn check_program(
     let Some(program) = loaded.command.first() else {
         return Ok(());
     };
-    if program.contains('/') || program == SELF {
+    if program.chars().any(std::path::is_separator) || program == SELF {
         return Ok(());
     }
     let (path, whose) = match loaded.env.get("PATH") {
@@ -173,7 +173,7 @@ fn check_program(
         )))
     };
     match SystemPrograms.find(program, &path, &loaded.dir) {
-        Ok(Lookup::Found) => Ok(()),
+        Ok(Lookup::Found(_)) => Ok(()),
         Ok(Lookup::NotFound) => {
             refuse(format!("program {program:?} not found in {whose} ({path})"))
         }
