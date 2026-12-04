@@ -144,7 +144,7 @@ fn why_not_started(e: io::Error, program: &str, brick: &BrickDeclaration) -> io:
                 let exists = match &path {
                     Some(path) => matches!(
                         SystemPrograms.find(program, path, &brick.dir),
-                        Ok(Lookup::Found | Lookup::NotExecutable(_))
+                        Ok(Lookup::Found(_) | Lookup::NotExecutable(_))
                     ),
                     None => program.contains('/') && brick.dir.join(program).is_file(),
                 };
