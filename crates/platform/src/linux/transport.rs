@@ -121,12 +121,6 @@ impl ServiceSocket {
         }
     }
 
-    /// Whether the service bound the socket itself, rather than being given
-    /// it by the service manager.
-    pub fn is_bound(&self) -> bool {
-        self.bound.is_some()
-    }
-
     /// The listener to serve, and the socket file to remove on exit, if the
     /// service bound it. Call it inside a tokio runtime.
     pub fn listen(self) -> io::Result<(SystemListener, Option<BoundFile>)> {

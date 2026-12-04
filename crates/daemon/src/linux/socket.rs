@@ -1,11 +1,10 @@
-//! The listening socket: the one systemd passes on socket activation, or one
-//! the daemon binds itself at the system's default path.
+//! The socket systemd passes on socket activation.
 
 use std::io;
 use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixListener;
 
-use nowcast_platform::{Dirs, ServiceSocket};
+use nowcast_platform::ServiceSocket;
 use rustix::io::{FdFlags, fcntl_setfd};
 
 /// The first descriptor systemd passes (`SD_LISTEN_FDS_START`).
@@ -20,19 +19,16 @@ const ACTIVATION_VARS: [&str; 4] = [
     "LISTEN_PIDFDID",
 ];
 
-/// Takes the socket systemd passed, or binds the default one of `dirs`, where
-/// the command line tool looks too.
+/// Takes the socket systemd passed, `None` when the daemon was not
+/// activated.
 ///
 /// Edits the environment: call it before any other thread starts.
-pub fn open(dirs: &dyn Dirs) -> io::Result<ServiceSocket> {
-    if let Some(listener) = from_systemd()? {
-        tracing::info!("listening on the socket passed by systemd");
-        return Ok(ServiceSocket::activated(listener));
-    }
-    let path = dirs.socket_path()?;
-    let socket = ServiceSocket::bind(&path)?;
-    tracing::info!("listening on {}", path.display());
-    Ok(socket)
+pub(super) fn activated() -> io::Result<Option<ServiceSocket>> {
+    let Some(listener) = from_systemd()? else {
+        return Ok(None);
+    };
+    tracing::info!("listening on the socket passed by systemd");
+    Ok(Some(ServiceSocket::activated(listener)))
 }
 
 /// The socket systemd passed, `None` when the daemon was not activated.
@@ -41,7 +37,7 @@ fn from_systemd() -> io::Result<Option<UnixListener>> {
     let fds = std::env::var("LISTEN_FDS").ok();
     let count = activated_fds(pid.as_deref(), fds.as_deref(), std::process::id());
     for var in ACTIVATION_VARS {
-        // SAFETY: `open` runs before any other thread exists, so nothing
+        // SAFETY: `activated` runs before any other thread exists, so nothing
         // reads the environment concurrently.
         unsafe { std::env::remove_var(var) };
     }

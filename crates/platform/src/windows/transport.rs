@@ -100,12 +100,6 @@ impl ServiceSocket {
         Err(none())
     }
 
-    /// Whether the service bound the socket itself, rather than being given
-    /// it by the service manager.
-    pub fn is_bound(&self) -> bool {
-        match self.0 {}
-    }
-
     /// The listener to serve, and the socket file to remove on exit.
     pub fn listen(self) -> io::Result<(SystemListener, Option<BoundFile>)> {
         match self.0 {}
