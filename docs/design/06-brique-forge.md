@@ -251,7 +251,14 @@ sur Azure DevOps.
   compris quand ses états sont personnalisés.
 
 `forge.issue/v1` vaut `{"tracker", "number", "title", "type", "state", "url",
-"source"}`, où `state` vaut `open` ou `closed`. Pour un numéro qui n'existe pas, les
+"body", "source"}`, où `state` vaut `open` ou `closed`. `body` dit ce que demande
+l'élément, en Markdown, et vaut `null` quand il ne dit rien. Sur GitHub, c'est le
+corps de l'issue. Sur Azure DevOps, c'est la description, puis les étapes de
+reproduction (le rapport d'un Bug) et les critères d'acceptation sous leurs propres
+titres, chacun converti du HTML. Le corps n'est pas plafonné : un consommateur
+coupe s'il en a besoin. Sa modification republie le flux, comme tout changement du
+détail. Sur Azure DevOps, le détecteur ne surveille pas ces champs, si bien qu'une
+modification n'apparaît qu'à la relecture de sécurité, sous 5 minutes. Pour un numéro qui n'existe pas, les
 champs valent `null` et `source.status` vaut `not_found`. Une issue lue puis devenue
 `not_found` (supprimée ou plus visible, `410` compris) a aussi ses champs à `null`,
 contrairement aux autres échecs, qui gardent la dernière valeur.
