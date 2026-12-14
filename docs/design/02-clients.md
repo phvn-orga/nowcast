@@ -269,7 +269,9 @@ rôles du mod central envers la brique forge et les mods d'affichage revus le
   une compaction qui ne fait pas baisser le contexte (une conversation courte, dont
   le résumé pèse plus que l'échange) n'est vue qu'à une baisse ultérieure ; un
   résumé à partir d'un message choisi (« Summarize from here ») garde les premières
-  lignes et passe inaperçu ; un moteur antérieur à 2.1.346 n'offre que le hook.
+  lignes et passe inaperçu ; une compaction survenue avant que le mod ait trouvé
+  son ancre (le moteur la refuse un instant) passe inaperçue elle aussi ; un moteur
+  antérieur à 2.1.346 n'offre que le hook.
   Écartés : vérifier l'ancre au début et à la fin de chaque tour, plus sûr mais qui
   relit la conversation depuis la dernière compaction à chaque fois ; déduire la
   compaction d'une baisse du nombre de messages, qu'un rewind provoque aussi ; et
