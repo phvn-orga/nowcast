@@ -629,6 +629,7 @@ fn issue_detail(target: &Target) -> Value {
         "type": issue.and_then(|i| i.kind.as_ref()),
         "state": issue.map(Issue::state),
         "url": issue.map(|i| &i.url),
+        "body": issue.and_then(|i| i.body.as_ref()),
         "source": target.source(),
     })
 }
@@ -1209,6 +1210,7 @@ mod tests {
             kind: Some("Bug".into()),
             url: format!("u/{number}"),
             open,
+            body: Some(format!("body {number}")),
         }
     }
 
@@ -1326,7 +1328,7 @@ mod tests {
         assert_eq!(
             out[0].1,
             json!({ "tracker": "forge/o", "number": 7, "title": null, "type": null,
-                "state": null, "url": null, "source": { "status": "not_found", "as_of": null } })
+                "state": null, "url": null, "body": null, "source": { "status": "not_found", "as_of": null } })
         );
         let read = Ok(Reading::Issue(issue(7, false)));
         let out = published(&core.update(1, read, Timestamp::now(), Instant::now()));
@@ -1334,6 +1336,7 @@ mod tests {
         assert_eq!(detail["state"], "closed");
         assert_eq!(detail["title"], "issue 7");
         assert_eq!(detail["type"], "Bug");
+        assert_eq!(detail["body"], "body 7");
         assert_eq!(detail["source"]["status"], "ok");
         let out = published(&core.update(
             1,
@@ -1358,7 +1361,7 @@ mod tests {
         let detail = &out[0].1;
         assert_eq!(detail["source"]["status"], "not_found");
         assert_eq!(detail["number"], 7);
-        for field in ["title", "type", "state", "url"] {
+        for field in ["title", "type", "state", "url", "body"] {
             assert_eq!(detail[field], Value::Null, "{field}");
         }
     }
