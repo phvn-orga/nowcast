@@ -252,6 +252,28 @@ rôles du mod central envers la brique forge et les mods d'affichage revus le
   consommateur déduire le changement de `session.end` avec une minuterie, car aucun
   `session.start` ne suit un `/clear` ni un `/resume` ; et réabonner tous les
   abonnements à chaque changement, ce qui couperait ceux qui suivent le processus.
+- **Le mod central publie chaque compaction de la conversation** dans son état
+  (`compaction: { conversation, at }`), qu'un consommateur suit avec un hook
+  `state.set`. Sur un compte d'organisation, un mod géré placé en tête
+  (`cc-plugin-sec-default`) fait passer `session.compact` devant tous les mods
+  utilisateur, ainsi que les lignes de la compaction dans `session.append` : le
+  hook ne suffit pas. Le mod garde donc une ancre, la plus ancienne ligne de la
+  conversation depuis laquelle une lecture par plage (`$.session.messages({ after
+  })`, Claude Code 2.1.346 et plus) lit encore. Une compaction laisse cette ligne
+  derrière elle et la lecture est refusée ; un rewind retire les lignes récentes et
+  la garde, il n'est pas signalé. Un rewind jusqu'au tout début la retire aussi et
+  compte comme une compaction : le contexte est alors vide.
+
+  Le mod vérifie l'ancre quand un `session.measure` montre un contexte plus petit
+  que le précédent, et ne paie donc la lecture qu'à ce moment-là. Limites acceptées :
+  une compaction qui ne fait pas baisser le contexte (une conversation courte, dont
+  le résumé pèse plus que l'échange) n'est vue qu'à une baisse ultérieure ; un
+  résumé à partir d'un message choisi (« Summarize from here ») garde les premières
+  lignes et passe inaperçu ; un moteur antérieur à 2.1.346 n'offre que le hook.
+  Écartés : vérifier l'ancre au début et à la fin de chaque tour, plus sûr mais qui
+  relit la conversation depuis la dernière compaction à chaque fois ; déduire la
+  compaction d'une baisse du nombre de messages, qu'un rewind provoque aussi ; et
+  `promptCache.recacheTokens`, jamais renseigné en 2.1.347.
 - **Le mod central refuse un service trop ancien.** Il déclare la plus ancienne
   version du service qu'il accepte, et lit celle du service en marche
   (`GET /v1/service`, `03-contrats.md` section 3) avant tout autre échange avec
