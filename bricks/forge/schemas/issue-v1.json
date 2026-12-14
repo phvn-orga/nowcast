@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "required": ["tracker", "number", "title", "type", "state", "url", "source"],
+  "required": ["tracker", "number", "title", "type", "state", "url", "body", "source"],
   "$defs": {
     "time": { "type": ["string", "null"], "description": "RFC 3339." }
   },
@@ -11,6 +11,7 @@
     "type": { "type": ["string", "null"], "description": "The item's type as the forge names it; null when it gives none." },
     "state": { "enum": ["open", "closed", null] },
     "url": { "type": ["string", "null"] },
+    "body": { "type": ["string", "null"], "description": "What the item says, in Markdown: the issue's body on GitHub; on Azure DevOps the description, then the repro steps and the acceptance criteria under their own headings, converted from HTML; an edit there may take up to 5 minutes to show. Null when it says nothing." },
     "source": {
       "type": "object",
       "required": ["status", "as_of"],

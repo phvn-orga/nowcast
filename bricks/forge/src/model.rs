@@ -374,6 +374,9 @@ pub struct Issue {
     pub url: String,
     /// Open or closed, as the provider decides from what its forge knows.
     pub open: bool,
+    /// What the item says, in Markdown; `None` when it says nothing or the
+    /// reading did not ask (a list).
+    pub body: Option<String>,
 }
 
 impl Issue {

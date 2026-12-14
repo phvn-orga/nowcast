@@ -200,7 +200,7 @@ impl Tracker {
     /// its type. One of another project is not found here.
     async fn one(&self, client: &Client<'_>, number: u64) -> Result<Issue, http::Failure> {
         let path = format!(
-            "{}/wit/workitems/{number}?fields=System.Title,System.WorkItemType,System.State,System.TeamProject&{VERSION}",
+            "{}/wit/workitems/{number}?fields=System.Title,System.WorkItemType,System.State,System.TeamProject,System.Description,Microsoft.VSTS.TCM.ReproSteps,Microsoft.VSTS.Common.AcceptanceCriteria&{VERSION}",
             self.names.project_api()
         );
         let item = client.get(&path).await?;
@@ -359,7 +359,31 @@ fn issue_of(id: u64, fields: &Value, open: bool, names: &Names) -> Issue {
         kind: fields["System.WorkItemType"].as_str().map(str::to_owned),
         url: format!("{}/_workitems/edit/{id}", names.web()),
         open,
+        body: body_of(fields),
     }
+}
+
+/// The description, then the repro steps (a Bug's report) and the
+/// acceptance criteria under their headings, each HTML turned into Markdown
+/// and left out when empty or unconvertible; `None` when none says anything.
+fn body_of(fields: &Value) -> Option<String> {
+    let markdown = |field: &str| {
+        fields[field]
+            .as_str()
+            .and_then(|html| htmd::convert(html).ok())
+            .map(|md| md.trim().to_owned())
+            .filter(|md| !md.is_empty())
+    };
+    let parts: Vec<String> = [
+        markdown("System.Description"),
+        markdown("Microsoft.VSTS.TCM.ReproSteps").map(|r| format!("## Repro steps\n\n{r}")),
+        markdown("Microsoft.VSTS.Common.AcceptanceCriteria")
+            .map(|c| format!("## Acceptance criteria\n\n{c}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 #[cfg(test)]
@@ -429,10 +453,13 @@ mod tests {
                 json!({ "value": [item(1, "Task"), item(2, "Bug"), item(3, "Bug")] })
             } else if line.contains("/wit/workitems/5?") {
                 json!({ "id": 5, "fields": { "System.Title": "five", "System.WorkItemType": "Task",
-                    "System.State": "Done", "System.TeamProject": "P" } })
+                    "System.State": "Done", "System.TeamProject": "P",
+                    "System.Description": "<p>Do <b>this</b>.</p>",
+                    "Microsoft.VSTS.Common.AcceptanceCriteria": "<ul><li>done</li></ul>" } })
             } else if line.contains("/wit/workitems/6?") {
                 json!({ "id": 6, "fields": { "System.Title": "six", "System.WorkItemType": "Bug",
-                    "System.State": "Resolved", "System.TeamProject": "P" } })
+                    "System.State": "Resolved", "System.TeamProject": "P",
+                    "Microsoft.VSTS.TCM.ReproSteps": "<p>Click Save.</p>" } })
             } else if line.contains("/wit/workitems/8?") {
                 json!({ "id": 8, "fields": { "System.TeamProject": "Other" } })
             } else {
@@ -524,7 +551,16 @@ mod tests {
         let Reading::Issue(resolved) = read(&tracker(&server, Some(6)).await).await else {
             panic!("not an issue");
         };
+        assert_eq!(
+            done.body.as_deref(),
+            Some("Do **this**.\n\n## Acceptance criteria\n\n*   done")
+        );
         assert!(resolved.open, "resolved is not completed");
+        assert_eq!(
+            resolved.body.as_deref(),
+            Some("## Repro steps\n\nClick Save."),
+            "a Bug says it in its repro steps"
+        );
         for number in [7, 8] {
             assert_eq!(
                 tracker(&server, Some(number)).await.read_once().await,

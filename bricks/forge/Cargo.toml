@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 base64 = "0.23.1"
 cliclack = "0.5.7"
+htmd = "0.7.0"
 jiff = { version = "0.2.39", default-features = false, features = ["std"] }
 nowcast-codec = { path = "../../crates/codec" }
 nowcast-types = { path = "../../crates/types" }

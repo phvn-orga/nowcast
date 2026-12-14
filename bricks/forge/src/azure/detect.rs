@@ -47,7 +47,9 @@ use crate::tools::pace::Rhythm;
 const PULLS: usize = 500;
 /// The completed builds of a project one poll reads.
 const BUILDS: usize = 20;
-/// The fields a work item revision is read with: what the contract shows.
+/// The fields a work item revision is read with: what the contract shows,
+/// but the body, whose edits wait for the safety read rather than weigh
+/// every poll.
 const FIELDS: &str =
     "System.Id,System.State,System.AssignedTo,System.WorkItemType,System.Title,System.ChangedDate";
 /// The batches of revisions one poll reads at most; the rest waits for the
@@ -642,8 +644,8 @@ impl ProjectDetector {
     }
 
     /// The work items of the project whose revisions since the last poll
-    /// changed what the contract shows. The feed's watermark is the
-    /// server's; the first poll starts from now. A poll that fails keeps
+    /// changed what the contract shows, but the body. The feed's watermark
+    /// is the server's; the first poll starts from now. A poll that fails keeps
     /// nothing of its batches: the next reads them again. A feed refused
     /// (`404`, or `403` while WIQL answers) gives way to WIQL for good; a
     /// `401` is the token's, not the feed's.

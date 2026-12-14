@@ -203,7 +203,8 @@ fn assigned(item: &Value, login: &str) -> bool {
 }
 
 /// An issue of the REST API; `type` is the organisation's issue type, an
-/// object whose `name` is kept, `null` without one.
+/// object whose `name` is kept, `null` without one. `body` is Markdown,
+/// `null` or empty when the issue has none.
 fn issue_of(item: &Value) -> Option<Issue> {
     Some(Issue {
         number: item["number"].as_u64()?,
@@ -211,6 +212,10 @@ fn issue_of(item: &Value) -> Option<Issue> {
         kind: item["type"]["name"].as_str().map(str::to_owned),
         url: item["html_url"].as_str().unwrap_or_default().to_owned(),
         open: item["state"] == "open",
+        body: item["body"]
+            .as_str()
+            .filter(|b| !b.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -353,6 +358,7 @@ mod tests {
                 issue["number"] = json!(6);
                 issue["state"] = json!("closed");
                 issue["type"] = json!({ "name": "Task" });
+                issue["body"] = json!("Do *this*.");
             }
             (200, vec![], issue.to_string())
         })
@@ -369,6 +375,8 @@ mod tests {
             (closed.number, closed.open, closed.kind.as_deref()),
             (6, false, Some("Task"))
         );
+        assert_eq!(open.body, None, "no body");
+        assert_eq!(closed.body.as_deref(), Some("Do *this*."));
     }
 
     /// A pull request's number, a missing one or a deleted one is not
