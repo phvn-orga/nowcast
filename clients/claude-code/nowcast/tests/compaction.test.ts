@@ -148,6 +148,22 @@ test('a compaction session.compact told is not written again by the drop that fo
   expect(written).toHaveLength(1)
 })
 
+test('a compaction that lands after session.compact returns is not written again by the drop', async ($, on) => {
+  const w = world(on)
+  const conversation = { rows: ['a', 'b', 'c'], gone: new Set<string>(), ranged: true }
+  engine(on, conversation)
+  const written = compactions(on)
+  await measure($, w, 50_000)
+
+  // The engine installs what the hooks returned only once they have all returned.
+  await $.session.compact({ trigger: 'auto', messages: MESSAGES } as never)
+  await w.clock.settle()
+  compact(conversation, ['c'])
+  await measure($, w, 20_000)
+
+  expect(written).toHaveLength(1)
+})
+
 test('an engine without ranged reads leaves the drop unread', async ($, on) => {
   const w = world(on)
   const conversation = { rows: ['a', 'b'], gone: new Set<string>(), ranged: false }

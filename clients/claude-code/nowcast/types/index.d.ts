@@ -143,7 +143,8 @@ export type NowcastConversation = {
  * context smaller than the one before: a compaction that leaves it as large
  * or larger (a short conversation) waits for a later drop, and is missed
  * when the conversation ends first; a summary of the rows after a chosen one
- * ("Summarize from here") is missed. Never seen on an engine before 2.1.346
+ * ("Summarize from here") is missed, as is one that comes before the mod
+ * found where to read from (the engine refused it for a moment). Never seen on an engine before 2.1.346
  * that `session.compact` does not reach.
  *
  * @example

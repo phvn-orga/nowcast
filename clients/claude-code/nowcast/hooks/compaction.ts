@@ -16,7 +16,9 @@
 // compaction that leaves the context as large or larger (a short
 // conversation, whose summary outweighs it) goes unseen until a later drop
 // finds the anchor gone. An engine without ranged reads (before 2.1.346)
-// gives no anchor: only `session.compact` tells.
+// gives no anchor: only `session.compact` tells. Without an anchor (none
+// found yet, or the last one left behind), a drop only looks for one: a
+// compaction before it is found goes unseen.
 
 import type { EngineInterface, SessionCompactInput, SessionCompactResult, SessionMeasureInput } from 'claude-code'
 import type { NowcastCompaction } from '../types'
@@ -45,13 +47,15 @@ let queue: Promise<void> = Promise.resolve()
 
 /**
  * A `session.compact` that stood, as `measures.ts` sees it (one hook per
- * event): the main conversation's is written, and the anchor found again.
+ * event): the main conversation's is written, and the anchor found again at
+ * the next measure. The engine installs the compaction only once every hook
+ * has returned: an anchor read now could be a row it is about to leave behind.
  */
 export function compacted($: $, e: SessionCompactInput, result: SessionCompactResult): void {
   if (e.agentId !== undefined || e.trigger === 'precompute' || result.skip !== undefined) return
   run($, async w => {
     await report($, w)
-    w.anchor = await oldest($)
+    w.anchor = undefined
   })
 }
 
@@ -64,13 +68,16 @@ export function measuredContext($: $, e: SessionMeasureInput): void {
   if (!e.changed.includes('context') || tokens === undefined) return
   run($, async w => {
     const dropped = w.context !== undefined && tokens < w.context
-    w.context = tokens
     if (w.anchor === undefined) {
       w.anchor = await oldest($)
     } else if (dropped && !(await anchors($, w.anchor))) {
+      // Forgotten first: a failed read below must not report it again.
+      w.anchor = undefined
       await report($, w)
       w.anchor = await oldest($)
     }
+    // Kept only once checked: a check that failed is made again at the next measure.
+    w.context = tokens
   })
 }
 
