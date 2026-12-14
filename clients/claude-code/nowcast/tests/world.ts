@@ -218,7 +218,8 @@ export function world(on: On, options: WorldOptions = {}): World {
     const request = {
       method: e.init?.method ?? 'GET',
       url: e.url,
-      body: e.init?.body,
+      // The mod sends text bodies only.
+      body: e.init?.body as string | undefined,
       socketPath: e.init?.socketPath,
     }
     const service = request.method === 'GET' && request.url === 'http://nowcast/v1/service'
