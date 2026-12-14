@@ -181,9 +181,12 @@ prend l'`usage` de chaque requête (`input_tokens`, `output_tokens`,
 - `session.compact`, pour la requête du résumé quand le moteur compacte lui-même.
 
 Le mod tient la somme et envoie des totaux, pas des écarts : une entrée perdue ne
-fausse pas la suivante. Deux dépenses restent hors du compte, faute d'`usage` dans
-l'API plugin : `$.model.classify`, dont le résultat n'est qu'une étiquette, et les
-autres requêtes annexes du moteur s'il en fait (titre de session par exemple).
+fausse pas la suivante. Trois dépenses restent hors du compte, faute d'`usage` dans
+l'API plugin : `$.model.classify`, dont le résultat n'est qu'une étiquette ; les
+autres requêtes annexes du moteur s'il en fait (titre de session par exemple) ; et,
+sur un compte d'organisation, le résumé d'une compaction, car `session.compact` n'y
+atteint pas le mod (`02-clients.md`) et rien d'autre ne donne son `usage`.
+`cost_usd` en inclut le prix.
 
 `last_request_at` suit le vrai cache du fil principal : une requête le déplace si sa
 réponse a lu ou écrit un cache, et si elle commence comme la dernière requête du fil
