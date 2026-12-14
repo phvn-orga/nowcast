@@ -26,7 +26,8 @@
 // same way each time: it moves the subscriptions that follow the conversation,
 // writes `conversation`, sends the session's measures, and reads again which
 // worktree is active. A consumer that shows the conversation starts over on
-// the `conversation` write; a reload of this mod is not an entry.
+// the `conversation` write; a reload of this mod is not an entry. A compaction
+// is not one either: it writes `compaction`.
 
 /**
  * One update of a flow: a CloudEvents event in JSON, as the service sends it
@@ -129,6 +130,34 @@ export type NowcastConversation = {
   id: string
   /** When this mod entered it, RFC 3339. */
   since: string
+}
+
+/**
+ * The last compaction of the main conversation, the state's `compaction`:
+ * written once for each, a subscriber follows it with a `state.set` hook. A
+ * rewind is not one, but a rewind to the very start counts: the context is
+ * empty then.
+ *
+ * Seen at once where `session.compact` reaches this mod. Where it does not
+ * (an organization's account), seen at the first measure that shows the
+ * context smaller than the one before: a compaction that leaves it as large
+ * or larger (a short conversation) waits for a later drop, and is missed
+ * when the conversation ends first; a summary of the rows after a chosen one
+ * ("Summarize from here") is missed. Never seen on an engine before 2.1.346
+ * that `session.compact` does not reach.
+ *
+ * @example
+ * on('state.set', { plugin: 'nowcast', key: 'compaction' }, async ($, e, next) => {
+ *   const result = await next(e)
+ *   forgetCount(e.value.conversation)
+ *   return result
+ * })
+ */
+export type NowcastCompaction = {
+  /** The conversation compacted: Claude Code's session id. */
+  conversation: string
+  /** When this mod saw it, RFC 3339. */
+  at: string
 }
 
 /**
@@ -456,6 +485,8 @@ declare module 'claude-code' {
        * the first. A consumer follows it with a `state.set` hook.
        */
       conversation: NowcastConversation
+      /** The last compaction of the main conversation; absent until the first. */
+      compaction: NowcastCompaction
       /**
        * The worktrees the session worked in, the most recent work first, at
        * most 16 but for those active or written in (see `wrote`), the one

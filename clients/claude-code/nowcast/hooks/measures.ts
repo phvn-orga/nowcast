@@ -23,9 +23,14 @@
 // the transcripts: they are also counted apart, from this mod's load
 // (`side_tokens`, `side_since`). The brick keeps the counts of the earlier
 // loads and adds them, so a reload loses none.
+//
+// On an organization's account `session.compact` never reaches this mod
+// (`compaction.ts`), and nothing else gives the summary's usage: its tokens
+// are left out there. `cost_usd` holds its price all the same.
 
 import type { EngineInterface, On } from 'claude-code'
 import { input } from './client'
+import { compacted, measuredContext } from './compaction'
 import { subscribeFor } from './subscriptions'
 import { checkWorktrees, worktrees } from './worktrees'
 
@@ -103,6 +108,7 @@ async function quietly($: $, work: () => Promise<void>): Promise<void> {
 
 export function registerMeasures(on: On): void {
   on('session.measure', async ($, e, next) => {
+    measuredContext($, e)
     await quietly($, async () => {
       const m = await measured($)
       m.context = e.context
@@ -163,6 +169,7 @@ export function registerMeasures(on: On): void {
     const request = await started($)
     const result = await next(e)
     if (request !== undefined && 'usage' in result) count($, request, result.usage, { refreshes: false, side: true })
+    compacted($, e, result)
     return result
   })
 
