@@ -30,6 +30,7 @@
 // are left out there. `cost_usd` holds its price all the same.
 
 import type { EngineInterface, On } from 'claude-code'
+import { agents, stepStarted, stepped, turnEnded } from './agents'
 import { input } from './client'
 import { compacted, measuredContext } from './compaction'
 import { subscribeFor } from './subscriptions'
@@ -124,9 +125,14 @@ export function registerMeasures(on: On): void {
 
   // Every request to the model, the subagents' too: its usage adds to the
   // session's tokens. The main thread's also says its effort, and refreshes
-  // its cache when a response read or wrote it.
+  // its cache when a response read or wrote it; an agent's says its model,
+  // effort and context (`agents.ts`).
   on('turn.step', async function* ($, e, next) {
     const request = await started($)
+    // Nothing is kept of an agent for a session whose brick is not enabled:
+    // no send would ever prune it (`agents.ts`).
+    const agent = request !== undefined && !request.m.off ? e.agentId : undefined
+    if (agent !== undefined && request !== undefined) stepStarted(agent, e, request.at)
     if (request !== undefined) {
       if (e.agentId === undefined) {
         if (e.effort !== undefined) request.m.effort = e.effort
@@ -135,6 +141,7 @@ export function registerMeasures(on: On): void {
       await request.m.seeding.catch(() => undefined)
     }
     const result = yield* next(e)
+    if (agent !== undefined) stepped(agent, e, result)
     if (request !== undefined) count($, request, result.usage, { refreshes: e.agentId === undefined, side: false })
     return result
   })
@@ -174,9 +181,20 @@ export function registerMeasures(on: On): void {
     return result
   })
 
+  // An agent's turn ends: its status and end go out without waiting for
+  // another request.
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) checkWorktrees($)
+    else {
+      const { agentId } = e
+      await quietly($, async () => {
+        const m = await measured($)
+        if (m.off) return
+        turnEnded(agentId, new Date(await $.clock.now()).toISOString())
+        schedule($, m)
+      })
+    }
     return done
   })
 }
@@ -346,6 +364,9 @@ async function detail($: $, m: Measured): Promise<Record<string, unknown>> {
     side_since: m.since,
     worktrees: await worktrees($),
   }
+  // Left out when the engine cannot list them: the brick keeps the last list.
+  const listed = await agents($).catch(() => undefined)
+  if (listed !== undefined) out.agents = listed
   if (m.context !== undefined) out.context = m.context
   if (m.effort !== undefined) out.effort = m.effort
   if (m.lastRequestAt !== undefined) out.last_request_at = m.lastRequestAt
