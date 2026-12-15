@@ -573,10 +573,14 @@ donc la liste des agents de la session avec ses mesures (#231).
   envoi : sous-agents et teammates. Un agent que le moteur ne liste plus en sort. Les
   agents d'un workflow et les forks du moteur (compaction, mémoire) n'y sont pas,
   `$.agent.list()` ne les nommant pas ; leurs tokens restent comptés dans `tokens`.
+  Un sous-agent au premier plan quitte la liste du moteur dès qu'il finit : sa fin
+  se lit à son départ de la liste, jamais à un statut `completed`. Un sous-agent en
+  arrière-plan y reste, `completed` et daté (observé sur 2.1.347).
 - **Le modèle vient de la réponse.** Celui que nomme l'appel Agent, ou celui que
   donne le `meta.json` voisin de la transcription du sous-agent, peut différer du
-  modèle qui a tourné : observé sur un sous-agent `Explore` dont `meta.json`
-  annonçait Opus alors que toutes ses réponses venaient de Sonnet.
+  modèle qui a tourné. Observé sur 2.1.347 : un `Explore` lancé depuis un fil
+  principal sur Opus, que `meta.json` annonçait sur Opus, a répondu avec Haiku ; le
+  `usage.model` de `turn.step` donnait Haiku, comme sa transcription.
 - **Le contexte est celui de la dernière requête**, pas une fenêtre que le moteur
   mesure : `session.measure` ne porte que le fil principal. Comme pour la session, il
   vient du moteur et non d'un calcul sur la transcription.
