@@ -623,7 +623,8 @@ connaît pas, et l'ignore sans refuser la mesure.
   Code applique : un agent réécrit, sous `CLAUDE_CODE_DISABLE_1M_CONTEXT`, y montre
   une fenêtre plus grande que la sienne. Sans jeton Anthropic direct (fournisseur
   tiers, passerelle, trafic non essentiel coupé), ou quand l'API ne répond pas, la
-  fenêtre d'un agent réécrit reste `null` ; le mod redemande à l'envoi suivant.
+  fenêtre d'un agent réécrit reste `null` ; le mod redemande dix minutes plus
+  tard, pour qu'un envoi n'attende pas l'API à chaque fois.
 - **Un teammate dans un volet de terminal à lui** ne fait tourner aucune boucle dans
   la session : il est listé, sans modèle ni contexte, et son statut est celui qu'il a
   écrit dans le registre de son équipe.
