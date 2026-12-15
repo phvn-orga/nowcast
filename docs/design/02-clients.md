@@ -223,9 +223,10 @@ rôles du mod central envers la brique forge et les mods d'affichage revus le
 - **Le mod central entre dans la conversation de la même façon à chaque changement.**
   La conversation est l'identifiant de session de Claude Code : `/clear` en crée un
   nouveau, `--resume`, `--continue` et `/resume` reviennent à celui de la conversation
-  reprise (seul `--fork-session` en crée un). Au démarrage du processus, après un
-  `/clear`, après une reprise, et en filet de sécurité au début d'un tour sous un
-  autre identifiant, il y entre, dans cet ordre :
+  reprise (seul `--fork-session` en crée un). Au démarrage du processus, quand le
+  moteur lie une autre conversation (`session.load` : `/clear`, reprise, branche), et
+  en filet de sécurité au début d'un tour sous un autre identifiant, il y entre, dans
+  cet ordre :
   1. il déclare la nouvelle session au service, une fois : `watch`, relancé ensuite,
      ne la déclare pas une seconde fois avant de se connecter ;
   2. il déplace les abonnements qui suivent la conversation. Une requête nomme le
@@ -242,7 +243,8 @@ rôles du mod central envers la brique forge et les mods d'affichage revus le
   5. il envoie aussitôt les mesures de la conversation (`05-brique-claude-code.md`) :
      une nouvelle conversation montre un contexte vide plutôt que celui de la
      précédente, une conversation reprise montre le sien ;
-  6. il repart d'une liste de worktrees vide et localise aussitôt le worktree actif.
+  6. il repart d'une liste de worktrees vide, abandonne les flux forge suivis pour
+     ceux de la conversation quittée, et localise aussitôt le worktree actif.
 
   Un rechargement du mod n'est pas une entrée : il retrouve la conversation dans son
   état, qui survit au rechargement et pas au processus. Une compaction non plus (même
@@ -451,10 +453,10 @@ rôles du mod central envers la brique forge et les mods d'affichage revus le
 - **Aucun mécanisme interne non documenté d'un agent** (variable d'environnement,
   fichier de session) n'entre dans le modèle : seules les API publiques des agents
   comptent. Une exception, dans l'adaptateur Claude Code et pour une mesure
-  seulement : le mod central lit les transcriptions de la session, au chargement
-  pour retrouver les tokens consommés avant lui, et après chaque tour pour la durée
-  de vie du cache, deux valeurs qu'aucune API ne donne (`05-brique-claude-code.md`).
-  Illisibles, il compte depuis son chargement et la brique suppose une heure.
+  seulement : le mod central lit les transcriptions de la session au chargement,
+  pour retrouver les tokens consommés avant lui et l'état du cache, qu'aucune API ne
+  donne alors (`05-brique-claude-code.md`). Illisibles, il compte depuis son
+  chargement et la brique suppose une heure.
 
 ## Ce que peuvent les clients
 
@@ -478,6 +480,12 @@ rôles du mod central envers la brique forge et les mods d'affichage revus le
     `$.session.usage().context` ne donne que la fenêtre d'une nouvelle conversation
     (démarrage, `/clear`), et le contexte de la conversation reprise après
     `--resume` ou `/resume`.
+  - Depuis 2.1.333, `session.load` signale chaque changement de conversation du
+    processus (`/clear`, reprise, branche, retour en arrière), et son `next(e)` rend
+    le nouvel identifiant une fois lié. Le kit de test ne peut pas le déclencher : seul
+    le moteur répond `{ id }`. Un `/clear` dans une session `claude -p` le déclenche
+    sans compte ni requête au modèle (observé sur 2.1.347). Le mod exige cette
+    version (`engines` de son manifeste) : une plus ancienne refuse son module.
   - Le contexte, le cache, le modèle et l'effort d'une session n'existent que dans le
     moteur, qui les donne aux plugins par ses événements : le service ne peut pas les
     lire lui-même, le client les lui transmet.
