@@ -129,7 +129,10 @@ export function registerMeasures(on: On): void {
   // effort and context (`agents.ts`).
   on('turn.step', async function* ($, e, next) {
     const request = await started($)
-    if (e.agentId !== undefined && request !== undefined) stepStarted(e.agentId, request.at)
+    // Nothing is kept of an agent for a session whose brick is not enabled:
+    // no send would ever prune it (`agents.ts`).
+    const agent = request !== undefined && !request.m.off ? e.agentId : undefined
+    if (agent !== undefined && request !== undefined) stepStarted(agent, e, request.at)
     if (request !== undefined) {
       if (e.agentId === undefined) {
         if (e.effort !== undefined) request.m.effort = e.effort
@@ -138,7 +141,7 @@ export function registerMeasures(on: On): void {
       await request.m.seeding.catch(() => undefined)
     }
     const result = yield* next(e)
-    if (e.agentId !== undefined) stepped(e.agentId, e, result)
+    if (agent !== undefined) stepped(agent, e, result)
     if (request !== undefined) count($, request, result.usage, { refreshes: e.agentId === undefined, side: false })
     return result
   })
@@ -186,8 +189,10 @@ export function registerMeasures(on: On): void {
     else {
       const { agentId } = e
       await quietly($, async () => {
+        const m = await measured($)
+        if (m.off) return
         turnEnded(agentId, new Date(await $.clock.now()).toISOString())
-        schedule($, await measured($))
+        schedule($, m)
       })
     }
     return done

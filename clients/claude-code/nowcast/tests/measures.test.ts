@@ -28,14 +28,16 @@ const times = (n: number) => ({ input: 10 * n, output: 20 * n, cache_creation: 3
 /**
  * The engine's answers the measures read, beneath the mod. Each request
  * answers `usage`; null makes the main thread's fail with no response.
- * `withEffort` false is a model that takes no effort.
+ * `withEffort` false is a model that takes no effort. An agent's request
+ * answers once `held` resolves, when given.
  */
-function engine(on: On, usage: typeof USAGE | null = USAGE, withEffort = true) {
+function engine(on: On, usage: typeof USAGE | null = USAGE, withEffort = true, held?: Promise<void>) {
   on('session.root', () => ({ value: '/project' }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000 }, rateLimits: [] } }))
   on('turn.step', async function* (_, e) {
+    if (e.agentId !== undefined) await held
     return {
       turnId: e.turnId,
       index: e.index,
@@ -554,6 +556,24 @@ test('before any response, an agent shows the model its request named', async ($
 
   await agentStep($, 'agent-1', 'claude-haiku-5-5', null)
   expect((await sent(w))?.agents).toMatchObject([{ model: 'claude-haiku-5-5', effort: null, context: null }])
+})
+
+test('while its first request runs, an agent shows the model it names and its effort', async ($, on) => {
+  const w = world(on, { answer: service(true) })
+  let release = () => {}
+  engine(on, USAGE, true, new Promise<void>(resolve => (release = resolve)))
+  listed(on, [{ id: 'agent-1', description: 'Find', type: 'Explore', status: 'running' }])
+  await $.session.start(START)
+  await w.clock.settle()
+
+  const running = agentStep($, 'agent-1', 'claude-haiku-5-5')
+  await w.clock.settle()
+  await step($)
+  expect((await sent(w))?.agents).toMatchObject([
+    { model: 'claude-haiku-5-5', effort: 'medium', context: null, started_at: at(1_000_000) },
+  ])
+  release()
+  await running
 })
 
 test('an agent the engine no longer lists leaves the list; one it never listed is not in it', async ($, on) => {

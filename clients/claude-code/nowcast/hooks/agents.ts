@@ -39,10 +39,15 @@ const ENDED = new Set(['completed', 'failed', 'killed'])
 
 const seen = new Map<string, Seen>()
 
-/** An agent's request went out at `at`: the first one dates its start. */
-export function stepStarted(agentId: string, at: string): void {
+/**
+ * An agent's request went out at `at`: the first one dates its start, and
+ * until a response comes, the agent shows the model it names and its effort.
+ */
+export function stepStarted(agentId: string, step: TurnStepInput, at: string): void {
   const agent = seen.get(agentId) ?? {}
   agent.startedAt ??= at
+  agent.model ??= step.model
+  agent.effort = step.effort
   seen.set(agentId, agent)
 }
 
