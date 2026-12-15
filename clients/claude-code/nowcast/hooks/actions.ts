@@ -380,6 +380,32 @@ export function commandActions(
   return actions
 }
 
+/**
+ * What Claude Code saw a Bash call do with git and gh (its result's
+ * `gitOperation`): a push of the branch, a write to a PR.
+ */
+export type GitOperation = {
+  push?: { branch: string }
+  pr?: { number: number; url?: string; action: string }
+}
+
+/**
+ * The actions of a command whose line shows none (a script, `sh -c`), from
+ * what Claude Code saw it do: a push refreshes the PRs of the directory's push
+ * remote, a PR written to refreshes that PR. The command line names where
+ * better: once it shows an action, `gitOperation` adds nothing.
+ */
+export function operationActions(op: GitOperation | undefined, cwd: string | undefined): ForgeAction[] {
+  const actions: ForgeAction[] = []
+  if (op?.push !== undefined) actions.push({ types: PR, target: inDir(cwd) })
+  if (op?.pr !== undefined) {
+    const types = op.pr.action === 'merged' || op.pr.action === 'closed' ? MERGE : PR
+    const page = op.pr.url === undefined ? null : printedGitHub(op.pr.url, 'pull')
+    actions.push({ types, target: page === null ? inDir(cwd) : { remote: page.remote }, number: op.pr.number })
+  }
+  return actions
+}
+
 /** The programs of a command line run in `cwd`, each with its arguments and the directory it runs in. */
 function* programs(command: string, cwd: string | undefined) {
   // The directory each subshell moved to; a subshell starts in the one around it.

@@ -2,7 +2,8 @@
 // (`06-brique-forge.md` on the design branch, "Ce que reconnaît le client").
 // After each successful Bash or MCP tool call, of the main loop or a
 // subagent, the forge actions it took (`actions.ts`) become scoped refreshes
-// of the repository they touched. A repository not to be found refreshes
+// of the repository they touched. A command whose line shows none (a script,
+// `sh -c`) is read from what Claude Code saw it do with git and gh. A repository not to be found refreshes
 // every flow of the kinds concerned instead, as before scopes.
 //
 // Other mods ask for refreshes in the same terms (`refreshForge`), sent in
@@ -17,12 +18,13 @@ import {
   type AzureNames,
   type ForgeAction,
   type ForgeType,
+  type GitOperation,
   type Target,
-  MAY_ACT,
   azureNames,
   azureRemote,
   commandActions,
   mcpActions,
+  operationActions,
   ordered,
   resolveDir,
 } from './actions'
@@ -56,8 +58,9 @@ let queue: Promise<void> = Promise.resolve()
 
 export function registerForge(on: On): void {
   on('tool.call', async ($, e, next) => {
-    // Only a command or a server that may speak to a forge.
-    const may = e.tool === 'Bash' ? MAY_ACT.test(e.command) : e.tool.startsWith('mcp__') && MAY_SERVER.test(e.tool)
+    // Every command, which may push through a script; only a server that may
+    // speak to a forge.
+    const may = e.tool === 'Bash' || (e.tool.startsWith('mcp__') && MAY_SERVER.test(e.tool))
     if (!may) return next(e)
     // Read before the command runs: a `cd` in it moves the session.
     const cwd = await $.session.cwd().catch(() => undefined)
@@ -70,6 +73,9 @@ export function registerForge(on: On): void {
       const stdout = isObject(value) && typeof value.stdout === 'string' ? value.stdout : (result.text ?? '')
       const stderr = isObject(value) && typeof value.stderr === 'string' ? value.stderr : ''
       actions = commandActions(e.command, cwd, stdout, stderr)
+      if (actions.length === 0 && isObject(value) && isObject(value.gitOperation)) {
+        actions = operationActions(value.gitOperation as GitOperation, cwd)
+      }
     } else {
       const output = `${result.text ?? ''}\n${typeof value === 'string' ? value : JSON.stringify(value ?? null)}`
       actions = mcpActions(e.tool, e as unknown as Record<string, unknown>, cwd, output)
