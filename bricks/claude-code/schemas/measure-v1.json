@@ -97,6 +97,7 @@
           "model": { "type": ["string", "null"], "description": "The model that answered its last request; the one the request named before any answer; null before its first request." },
           "effort": { "type": ["string", "number", "null"], "description": "The effort of its last request; null on a model without effort or before its first request." },
           "context": { "type": ["integer", "null"], "description": "The tokens its last answered request sent: input, cache reads and cache writes; null before." },
+          "window": { "type": ["integer", "null"], "description": "The context window in tokens of the model that answered the request context was measured on; null when unknown. Absent from an older mod." },
           "status": { "type": "string", "description": "Where its loop stands, as the engine says: pending, running, waiting, idle, completed, failed or killed. A string, so that a status a newer engine adds is not refused." },
           "started_at": { "type": ["string", "null"], "description": "Its first request the mod saw, RFC 3339." },
           "ended_at": { "type": ["string", "null"], "description": "The end of its last turn while its status is completed, failed or killed, RFC 3339; null otherwise." }
