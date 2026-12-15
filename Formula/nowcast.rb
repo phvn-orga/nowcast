@@ -2,8 +2,8 @@
 class Nowcast < Formula
   desc "Local service streaming ready-to-use data to agents, dashboards and apps"
   homepage "https://github.com/phvn-orga/nowcast"
-  url "https://github.com/phvn-orga/nowcast/releases/download/v0.1.0-alpha.14/nowcast-v0.1.0-alpha.14-x86_64-unknown-linux-musl.tar.gz"
-  sha256 "82d6501026087e1dbbe1dff7f4471a3052f90314524023ddb3a8e037a892fee4"
+  url "https://github.com/phvn-orga/nowcast/releases/download/v0.1.0-alpha.15/nowcast-v0.1.0-alpha.15-x86_64-unknown-linux-musl.tar.gz"
+  sha256 "e06ab528ca17bd30d7a744296ec05aa9c1c3dc17ffc1d544da1d0449d8b4e9f7"
 
   depends_on arch: :x86_64
   depends_on :linux
