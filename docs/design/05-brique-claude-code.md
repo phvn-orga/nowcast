@@ -163,7 +163,7 @@ n'envoie rien pour cette session.
 | `side_tokens` | La part de `tokens` que les transcriptions ne gardent pas, comptée depuis le chargement du mod | somme des `usage` de `model.fork`, `model.complete` et `session.compact` |
 | `side_since` | Instant du chargement du mod, qui date ce comptage | horloge du mod |
 | `last_request_at` | Instant de la dernière requête qui a lu ou écrit le cache du fil principal | transcription au chargement, puis `turn.step`, `model.fork` (plus bas) |
-| `cache_ttl` | Durée de vie du cache du fil principal, `5m` ou `1h` ; facultatif | transcription (plus bas) |
+| `cache_ttl` | Durée de vie du cache du fil principal, `5m` ou `1h` ; facultatif | transcription au chargement, puis `session.measure`, champ `promptCache.ttl` |
 | `rate_limits` | Fenêtres de quota de la dernière réponse ; vide hors abonnement | `session.measure`, champ `rateLimits` |
 | `cost_usd` | Coût de la session ; facultatif | `session.measure`, champ `cost.usd` |
 | `worktrees` | Worktrees où la session est passée, le plus récent d'abord, celui de son répertoire marqué, ceux où elle a écrit distingués ; facultatif | `tool.call` (« Les worktrees de la session ») |
@@ -203,7 +203,8 @@ qui a commencé après lui : l'heure ne fait qu'avancer.
 **Au chargement du mod**, une session peut avoir déjà tourné : une reprise, ou un
 rechargement du plugin en cours de session. Les requêtes d'avant n'ont déclenché aucun
 `turn.step` chez lui. Le mod part alors des transcriptions de la session et de ses
-sous-agents (`~/.claude/projects/*/<id>.jsonl` et `<id>/subagents/*.jsonl`) : il y
+sous-agents, là où le moteur les place (`$.session.info().transcriptPath`, et
+`<id>/subagents/*.jsonl` à côté), lues par `$.fs` par morceaux de 4 Mio : il y
 somme l'`usage` de chaque réponse, une fois par identifiant de message. Dans celle du
 fil principal, la dernière réponse qui a lu ou écrit le cache donne
 `last_request_at` : la date de la ligne qui précède son premier enregistrement (le
@@ -230,16 +231,15 @@ Le mod n'a ainsi rien à relire. La réponse à un abonnement ne lui rendrait pa
 valeur gardée : le service la construit quand la brique confirme l'abonnement, avant
 la publication qui suit.
 
-**Après chaque tour**, le mod relit la fin de la transcription pour `cache_ttl`.
-L'`usage` brut de chaque réponse y répartit les écritures en cache par durée
-(`cache_creation.ephemeral_1h_input_tokens` et `ephemeral_5m_input_tokens`) : la
-dernière réponse du fil principal qui a écrit en cache donne la durée. Une réponse
-qui n'a rien écrit ne change pas la durée connue. L'`usage` de `turn.step` ne donne
-que le total de ces écritures, et `cache_ttl` n'apparaît dans l'API plugin qu'à un
-changement de modèle.
+**Après chaque tour**, `session.measure` donne `cache_ttl` (`promptCache.ttl`). Le
+moteur ne le connaît pas après une reprise tant qu'aucune requête n'est partie
+(observé sur 2.1.347) : la transcription le donne d'ici là. `last_request_at` garde
+la règle ci-dessus, même si le moteur fait avancer l'échéance de son propre cache
+(`promptCache.expiresAt`) après un fork à un autre effort (observé sur 2.1.347).
 
 Ce sont les seules lectures d'un mécanisme interne de Claude Code, faute d'API
-publique qui donne ces valeurs (voir `02-clients.md`). Tout le reste vient des API publiques du
+publique qui donne les tokens d'avant le chargement et l'heure de la dernière requête
+qui a touché le cache (voir `02-clients.md`). Tout le reste vient des API publiques du
 moteur. `~/.claude/sessions/*.json` reste écarté, et le contexte vient du moteur, pas
 d'un calcul sur la transcription.
 

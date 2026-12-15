@@ -892,6 +892,11 @@ d'un sous-agent, il en fait une portée :
   l'API, les paramètres de l'outil MCP. À défaut, c'est celui du répertoire de
   travail de la commande. Le numéro vient des mêmes sources. `gh` écrit une part
   de ses messages sur stderr : le mod lit les deux sorties.
+- **Une commande dont la ligne ne montre aucune action** (un script, `sh -c`) se lit
+  dans ce que Claude Code a vu l'appel Bash faire avec git et gh (`gitOperation` de
+  son résultat) : un push rafraîchit les PR de la remote de push du répertoire, une
+  écriture sur une PR rafraîchit cette PR. Quand la ligne montre une action, elle
+  l'emporte : elle nomme le dépôt, que `gitOperation` ne donne pas pour un push.
 - **Le serveur MCP Azure DevOps regroupe ses écritures** dans
   `repo_pull_request_write`, `wit_work_item_write` et `pipelines_write` (avec
   `repo_pull_request_thread_write`, `wit_work_item_comment_write`,
