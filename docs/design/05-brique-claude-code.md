@@ -551,7 +551,7 @@ donc la liste des agents de la session avec ses mesures (#231).
 "agents": [
   { "id": "a1b2c3d4e5f6", "parent": "main", "type": "Explore", "teammate": null,
     "model": "claude-sonnet-5-5", "effort": "medium", "context": 48210,
-    "status": "running",
+    "window": 1000000, "status": "running",
     "started_at": "2026-12-15T10:02:11Z", "ended_at": null }
 ]
 ```
@@ -565,6 +565,7 @@ donc la liste des agents de la session avec ses mesures (#231).
 | `model` | Modèle qui a répondu à sa dernière requête ; avant toute réponse, celui que la requête nomme ; `null` avant sa première requête | `turn.step` : `usage.model` du résultat, sinon `model` de l'entrée |
 | `effort` | Effort de sa dernière requête ; `null` pour un modèle sans effort, ou avant sa première requête | `turn.step`, `effort` |
 | `context` | Tokens qu'a envoyés sa dernière requête qui a reçu une réponse : `input`, `cache_read` et `cache_creation` ; `null` avant | `turn.step`, `usage` du résultat |
+| `window` | Fenêtre de contexte, en tokens, du modèle qui a répondu à cette même requête, celle dont `context` est une part ; `null` quand elle est inconnue ; absent d'un mod plus ancien | `$.agent.list()`, `contextWindowSize`, quand son `model` est celui qui a répondu ; sinon l'API Models d'Anthropic, `max_input_tokens` |
 | `status` | Où en est sa boucle : `pending`, `running`, `waiting`, `idle`, `completed`, `failed` ou `killed` | `$.agent.list()`, `status` |
 | `started_at` | Première requête que le mod lui a vue ; `null` avant | horloge du mod au `turn.step` |
 | `ended_at` | Fin de son dernier tour, quand son statut le dit terminé (`completed`, `failed`, `killed`) ; `null` sinon | horloge du mod au `turn.complete` qui porte son `agentId` |
@@ -581,6 +582,17 @@ donc la liste des agents de la session avec ses mesures (#231).
   modèle qui a tourné. Observé sur 2.1.347 : un `Explore` lancé depuis un fil
   principal sur Opus, que `meta.json` annonçait sur Opus, a répondu avec Haiku ; le
   `usage.model` de `turn.step` donnait Haiku, comme sa transcription.
+- **La fenêtre suit le modèle qui a répondu.** Le `contextWindowSize` de
+  `$.agent.list()` est celle du modèle que le moteur a enregistré pour l'agent, et
+  ce modèle ne suit pas un hook `turn.step` qui réécrit celui de la requête (observé
+  sur 2.1.347 : enregistré Opus, réécrit en Sonnet, Sonnet répond, la fiche dit
+  toujours Opus). Le mod ne la prend donc que quand ce modèle est celui qui a
+  répondu ; c'est alors la fenêtre que Claude Code applique, contexte 1M désactivé
+  compris. Sinon il demande `max_input_tokens` du modèle qui a répondu à l'API
+  Models (`GET /v1/models/<id>`), une fois par modèle, avec le jeton que donne
+  `$.session.authorize()`. Le moteur ne donne la fenêtre d'aucun autre modèle, et
+  une table écrite dans le mod vieillirait à chaque modèle (deux modèles 4.5 encore
+  servis ont 200 000, les autres 1 000 000).
 - **Le contexte est celui de la dernière requête**, pas une fenêtre que le moteur
   mesure : `session.measure` ne porte que le fil principal. Comme pour la session, il
   vient du moteur et non d'un calcul sur la transcription.
@@ -607,6 +619,12 @@ connaît pas, et l'ignore sans refuser la mesure.
   un agent terminé avant le rechargement n'en retrouve jamais. Les transcriptions des
   sous-agents les portent, mais ne sont pas relues pour cela : la lecture au
   chargement ne sert qu'aux tokens et au cache.
+- **La fenêtre de l'API Models est le maximum du modèle**, pas celle que Claude
+  Code applique : un agent réécrit, sous `CLAUDE_CODE_DISABLE_1M_CONTEXT`, y montre
+  une fenêtre plus grande que la sienne. Sans jeton Anthropic direct (fournisseur
+  tiers, passerelle, trafic non essentiel coupé), ou quand l'API ne répond pas, la
+  fenêtre d'un agent réécrit reste `null` ; le mod redemande dix minutes plus
+  tard, pour qu'un envoi n'attende pas l'API à chaque fois.
 - **Un teammate dans un volet de terminal à lui** ne fait tourner aucune boucle dans
   la session : il est listé, sans modèle ni contexte, et son statut est celui qu'il a
   écrit dans le registre de son équipe.
