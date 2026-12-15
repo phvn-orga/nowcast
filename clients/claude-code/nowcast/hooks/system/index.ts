@@ -15,9 +15,6 @@ import {
   paths as linuxPaths,
   home as linuxHome,
   gitConfigFiles as linuxGitConfigFiles,
-  transcriptsDir as linuxTranscriptsDir,
-  transcripts as linuxTranscripts,
-  tail as linuxTail,
 } from './linux'
 import {
   defaultSocket as windowsDefaultSocket,
@@ -26,9 +23,6 @@ import {
   paths as windowsPaths,
   home as windowsHome,
   gitConfigFiles as windowsGitConfigFiles,
-  transcriptsDir as windowsTranscriptsDir,
-  transcripts as windowsTranscripts,
-  tail as windowsTail,
 } from './windows'
 
 type $ = EngineInterface
@@ -77,21 +71,3 @@ export function gitConfigFiles($: $, home: string | undefined): Promise<string[]
   return onWindows($) ? windowsGitConfigFiles($, home) : linuxGitConfigFiles($, home)
 }
 
-/** Where Claude Code keeps the transcripts, one directory per project. */
-export function transcriptsDir($: $): Promise<string | undefined> {
-  return onWindows($) ? windowsTranscriptsDir($) : linuxTranscriptsDir($)
-}
-
-/**
- * The text of the session `id`'s transcripts under `dir`: the main thread's,
- * then the line `separator`, then its subagents'. A file that cannot be read
- * is left out.
- */
-export function transcripts($: $, dir: string, id: string, separator: string): Promise<string> {
-  return onWindows($) ? windowsTranscripts($, dir, id, separator) : linuxTranscripts($, dir, id, separator)
-}
-
-/** The last `bytes` of the main thread's transcript of the session `id` under `dir`. */
-export function tail($: $, dir: string, id: string, bytes: number): Promise<string> {
-  return onWindows($) ? windowsTail($, dir, id, bytes) : linuxTail($, dir, id, bytes)
-}

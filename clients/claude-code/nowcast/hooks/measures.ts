@@ -11,13 +11,14 @@
 // brick is not enabled (`unknown_brick`). The subscription is this mod's own,
 // named `session`: the next conversation's replaces the previous one.
 //
-// Three values come from the session's transcripts, which no API gives: the
-// tokens spent before this mod loaded (a resume, a reload), and the time of
-// the main thread's last response that read or wrote its prompt cache, both
-// read once per session; and the lifetime of that cache, read from the last
-// response that wrote to it, then again after each turn. An unreadable
-// transcript only leaves them out: the count starts at the load, and the
-// brick assumes one hour.
+// Three values come from the session's transcripts, read once per session:
+// the tokens spent before this mod loaded (a resume, a reload), which no API
+// gives; the time of the main thread's last response that read or wrote its
+// prompt cache; and the lifetime of that cache, from the last response that
+// wrote to it. Each `session.measure` then gives the lifetime
+// (`promptCache.ttl`), which the engine does not know on a resume until a
+// request goes. An unreadable transcript only leaves them out: the count
+// starts at the load, and the brick assumes one hour.
 //
 // The mods' forks and completions and the compactions' summaries are not in
 // the transcripts: they are also counted apart, from this mod's load
@@ -32,7 +33,7 @@ import type { EngineInterface, On } from 'claude-code'
 import { input } from './client'
 import { compacted, measuredContext } from './compaction'
 import { subscribeFor } from './subscriptions'
-import { tail, transcripts as readTranscripts, transcriptsDir } from './system'
+import { transcripts as readTranscripts } from './transcripts'
 import { checkWorktrees, worktrees } from './worktrees'
 
 type $ = EngineInterface
@@ -45,8 +46,6 @@ const NAME = 'session'
 const GROUP_MS = 500
 /** The longest wait for the transcripts' count before a request. */
 const SEED_MS = 5_000
-/** How much of the transcript's end holds its last responses. */
-const TAIL_BYTES = 262_144
 /** The line that parts the main thread's transcript from its subagents' in `transcripts`. */
 const SUBAGENTS = '--nowcast-subagents--'
 
@@ -117,6 +116,7 @@ export function registerMeasures(on: On): void {
         m.rateLimits = e.rateLimits.map(r => ({ kind: r.kind, percentUsed: r.percentUsed, resetsAt: r.resetsAt }))
       }
       if (e.cost !== undefined) m.cost = e.cost.usd
+      if (e.promptCache !== undefined) m.cacheTtl = e.promptCache.ttl
       schedule($, m)
     })
     return next(e)
@@ -177,17 +177,6 @@ export function registerMeasures(on: On): void {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) checkWorktrees($)
-    if (e.agentId === undefined && current !== undefined) {
-      const m = current
-      void cacheTtl($, m.id)
-        .then(ttl => {
-          if (ttl !== undefined && ttl !== m.cacheTtl) {
-            m.cacheTtl = ttl
-            schedule($, m)
-          }
-        })
-        .catch(() => undefined)
-    }
     return done
   })
 }
@@ -370,12 +359,10 @@ async function detail($: $, m: Measured): Promise<Record<string, unknown>> {
 
 /**
  * The session's transcript, then the `SUBAGENTS` line, then its subagents';
- * undefined when the transcripts' directory is not known.
+ * undefined when the engine names no transcript of the session.
  */
-async function transcripts($: $, id: string): Promise<string | undefined> {
-  const dir = await transcriptsDir($)
-  if (dir === undefined) return undefined
-  return readTranscripts($, dir, id, SUBAGENTS)
+function transcripts($: $, id: string): Promise<string | undefined> {
+  return readTranscripts($, id, SUBAGENTS)
 }
 
 /**
@@ -396,14 +383,6 @@ export function sumUsage(text: string): Tokens | undefined {
   const tokens = zero()
   for (const usage of byMessage.values()) add(tokens, usage)
   return tokens
-}
-
-/** The lifetime of the main thread's cache, from its last response that wrote to it. */
-async function cacheTtl($: $, id: string): Promise<'5m' | '1h' | undefined> {
-  const dir = await transcriptsDir($)
-  if (dir === undefined) return undefined
-  const text = await tail($, dir, id, TAIL_BYTES)
-  return lastTtl(text)
 }
 
 export function lastTtl(text: string): '5m' | '1h' | undefined {
