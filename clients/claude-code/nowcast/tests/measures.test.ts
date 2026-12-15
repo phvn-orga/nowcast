@@ -12,7 +12,14 @@ const INPUT = `/v1/flows/${encodeURIComponent(FLOW)}/input`
 const assistant = (id: string, usage: Record<string, unknown>) =>
   JSON.stringify({ type: 'assistant', message: { id, usage } })
 
-const USAGE = { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 30, cache_read_input_tokens: 40 }
+const USAGE = {
+  input_tokens: 10,
+  output_tokens: 20,
+  cache_creation_input_tokens: 30,
+  cache_read_input_tokens: 40,
+  // The model that answered: not always the one the request named.
+  model: 'claude-sonnet-5-5',
+}
 /** What a failed call reports: nothing counted. */
 const ZERO = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
 /** `USAGE` counted `n` times, as the measures send it. */
@@ -48,6 +55,7 @@ function engine(on: On, usage: typeof USAGE | null = USAGE, withEffort = true) {
   }))
   on('model.complete', () => ({ value: { isAnswered: true, text: '', usage: USAGE } }))
   on('session.compact', (_, e) => ({ messages: e.messages, usage: USAGE }))
+  on('turn.complete', () => ({ text: '' }))
 }
 
 /** Where the engine says the session's transcript lies. */
@@ -454,4 +462,129 @@ test('the last request that used the cache went out when the row before its resp
   expect(lastCachedAt(response('r', '2026-11-26T10:01:00Z', cached))).toBe('2026-11-26T10:01:00.000Z')
   expect(lastCachedAt(response('r', '2026-11-26T10:01:00Z', { input_tokens: 3 }))).toBe(undefined)
   expect(lastCachedAt('')).toBe(undefined)
+})
+
+/** The agents the engine lists, as `$.agent.list()` answers them. */
+function listed(on: On, agents: Array<Record<string, unknown>>) {
+  on('agent.list', () => ({ value: agents as never }))
+}
+
+/** One request of the loop `agentId`, naming `model`, at `effort`: null on a model that takes none. */
+async function agentStep($: Engine, agentId: string, model = 'claude-opus-5-5', effort: 'medium' | null = 'medium') {
+  for await (const _ of $.turn.step({ turnId: 't', index: 0, model, effort: effort ?? undefined, agentId } as never)) {
+    // The step's pieces: none here.
+  }
+}
+
+const agentEnds = ($: Engine, agentId: string) =>
+  $.turn.complete({ turnId: 't', agentId, answer: '', durationMs: 1, isAborted: false, reason: 'answer' } as never)
+
+test("each agent goes out with the model that answered, its effort and its last request's context", async ($, on) => {
+  const w = world(on, { answer: service(true) })
+  engine(on)
+  const agents = [
+    { id: 'agent-1', description: 'Find', type: 'Explore', status: 'running' },
+    { id: 'agent-2', description: 'Review', type: 'teammate', status: 'pending', parentId: 'agent-1', teammateId: 'rev@team' },
+  ]
+  listed(on, agents)
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await w.clock.advance(1_000)
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toEqual([
+    {
+      id: 'agent-1',
+      parent: 'main',
+      type: 'Explore',
+      teammate: null,
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+      context: 80,
+      status: 'running',
+      started_at: at(1_001_000),
+      ended_at: null,
+    },
+    {
+      id: 'agent-2',
+      parent: 'agent-1',
+      type: 'teammate',
+      teammate: 'rev@team',
+      model: null,
+      effort: null,
+      context: null,
+      status: 'pending',
+      started_at: null,
+      ended_at: null,
+    },
+  ])
+})
+
+// Each move of the clock takes about a second.
+test("an agent's end goes out with its turn's, and a resumed one is no longer ended", { timeoutMs: 10_000 }, async ($, on) => {
+  const w = world(on, { answer: service(true) })
+  engine(on)
+  const agent = { id: 'agent-1', description: 'Find', type: 'Explore', status: 'running' }
+  listed(on, [agent])
+  await $.session.start(START)
+  await w.clock.settle()
+  await agentStep($, 'agent-1')
+  await sent(w)
+
+  await w.clock.advance(5_000)
+  agent.status = 'failed'
+  const before = inputs(w.requests).length
+  await agentEnds($, 'agent-1')
+  const ended = await sent(w)
+  expect(inputs(w.requests).length).toBe(before + 1)
+  expect(ended?.agents).toMatchObject([{ status: 'failed', started_at: at(1_000_000), ended_at: at(1_005_500) }])
+
+  // A message runs it again, under the same id.
+  agent.status = 'running'
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ status: 'running', started_at: at(1_000_000), ended_at: null }])
+})
+
+test('before any response, an agent shows the model its request named', async ($, on) => {
+  const w = world(on, { answer: service(true) })
+  engine(on, null)
+  listed(on, [{ id: 'agent-1', description: 'Find', type: 'Explore', status: 'running' }])
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await agentStep($, 'agent-1', 'claude-haiku-5-5', null)
+  expect((await sent(w))?.agents).toMatchObject([{ model: 'claude-haiku-5-5', effort: null, context: null }])
+})
+
+test('an agent the engine no longer lists leaves the list; one it never listed is not in it', async ($, on) => {
+  const w = world(on, { answer: service(true) })
+  engine(on)
+  const agents = [{ id: 'agent-1', description: 'Find', type: 'Explore', status: 'completed' }]
+  listed(on, agents)
+  await $.session.start(START)
+  await w.clock.settle()
+
+  // A workflow's agent: its requests count, the engine does not list it.
+  await agentStep($, 'workflow-1')
+  expect((await sent(w))?.agents).toMatchObject([{ id: 'agent-1' }])
+  agents.pop()
+  await agentStep($, 'workflow-1')
+  const measures = await sent(w)
+  expect(measures?.agents).toEqual([])
+  expect(measures?.tokens).toEqual(times(2))
+})
+
+test('without the engine\'s list, the measures go out without one', async ($, on) => {
+  const w = world(on, { answer: service(true) })
+  engine(on)
+  on('agent.list', () => {
+    throw new Error('no list')
+  })
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await agentStep($, 'agent-1')
+  const measures = await sent(w)
+  expect(measures?.tokens).toEqual(times(1))
+  expect(measures && 'agents' in measures).toBe(false)
 })

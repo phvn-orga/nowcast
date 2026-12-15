@@ -70,8 +70,9 @@ impl Kept {
             since => Some(since.as_str()?.parse().ok()?),
         };
         let mut entry = value.get("entry")?.as_object()?.clone();
-        // A file kept before the brick published `worktrees`.
+        // A file kept before the brick published `worktrees` or `agents`.
         entry.entry("worktrees").or_insert_with(|| json!([]));
+        entry.entry("agents").or_insert_with(|| json!([]));
         Some(Self {
             entry,
             side_done: sum(value.get("side_done")?, &Value::Null),
@@ -390,6 +391,7 @@ impl State {
             "cache_ttl",
             "cost_usd",
             "worktrees",
+            "agents",
         ] {
             if let Some(value) = measure.get(key) {
                 entry.insert(key.into(), value.clone());
@@ -532,6 +534,7 @@ fn empty_entry(id: &str) -> Map<String, Value> {
         entry.insert(key.into(), Value::Null);
     }
     entry.insert("worktrees".into(), json!([]));
+    entry.insert("agents".into(), json!([]));
     entry
 }
 
@@ -701,6 +704,27 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_are_those_of_the_last_measure_none_before() {
+        let mut state = State::default();
+        subscribe(&mut state, "session", json!({ "id": "s1" }));
+        let out = published(&input(&mut state, "s1", json!({ "model": "m" }), 1));
+        assert_eq!(out[0].1["agents"], json!([]));
+
+        let agents = json!([{
+            "id": "a1", "parent": "main", "type": "Explore", "teammate": null,
+            "model": "claude-sonnet-5-5", "effort": "medium", "context": 48210,
+            "status": "running", "started_at": "2026-12-15T10:02:11Z", "ended_at": null,
+        }]);
+        let out = published(&input(&mut state, "s1", json!({ "agents": agents }), 2));
+        assert_eq!(out[0].1["agents"], agents);
+        // A measure without the field, from an older mod, keeps the list.
+        let out = published(&input(&mut state, "s1", json!({ "model": "m" }), 3));
+        assert_eq!(out[0].1["agents"], agents);
+        let out = published(&input(&mut state, "s1", json!({ "agents": [] }), 4));
+        assert_eq!(out[0].1["agents"], json!([]));
+    }
+
+    #[test]
     fn the_cache_lasts_an_hour_unless_told() {
         let mut state = State::default();
         subscribe(&mut state, "session", json!({ "id": "s1" }));
@@ -830,7 +854,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_kept_before_the_worktrees_comes_back_with_none() {
+    fn a_session_kept_before_the_worktrees_or_the_agents_comes_back_with_none() {
         let mut state = State::default();
         subscribe(&mut state, "session", json!({ "id": "s1" }));
         input(&mut state, "s1", json!({ "model": "m" }), 1);
@@ -842,12 +866,14 @@ mod tests {
         );
         let mut file = state.take_changed()[0].1.clone();
         file["entry"].as_object_mut().unwrap().remove("worktrees");
+        file["entry"].as_object_mut().unwrap().remove("agents");
 
         let mut state = State::default();
         assert!(state.restore("s1", &file, at(3)));
         subscribe(&mut state, "session", json!({ "id": "s1" }));
         let out = published(&input(&mut state, "s1", json!({ "model": "m" }), 4));
         assert_eq!(out[0].1["worktrees"], json!([]));
+        assert_eq!(out[0].1["agents"], json!([]));
     }
 
     #[test]

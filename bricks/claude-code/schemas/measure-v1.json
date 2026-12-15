@@ -82,6 +82,26 @@
           }
         }
       }
+    },
+    "agents": {
+      "type": "array",
+      "description": "The session's subagents and teammates, as the engine lists them, with what the mod saw of their requests. Absent from an older mod.",
+      "items": {
+        "type": "object",
+        "required": ["id", "parent", "type", "teammate", "model", "effort", "context", "status", "started_at", "ended_at"],
+        "properties": {
+          "id": { "type": "string", "description": "The agent's id, as its loop's events carry it." },
+          "parent": { "type": "string", "description": "main when the main thread started it, else the id of the agent that did." },
+          "type": { "type": "string", "description": "The agent type it was started as; teammate for a teammate started as none." },
+          "teammate": { "type": ["string", "null"], "description": "A teammate's address in its team, <name>@<team>; null for a subagent." },
+          "model": { "type": ["string", "null"], "description": "The model that answered its last request; the one the request named before any answer; null before its first request." },
+          "effort": { "type": ["string", "number", "null"], "description": "The effort of its last request; null on a model without effort or before its first request." },
+          "context": { "type": ["integer", "null"], "description": "The tokens its last answered request sent: input, cache reads and cache writes; null before." },
+          "status": { "type": "string", "description": "Where its loop stands, as the engine says: pending, running, waiting, idle, completed, failed or killed. A string, so that a status a newer engine adds is not refused." },
+          "started_at": { "type": ["string", "null"], "description": "Its first request the mod saw, RFC 3339." },
+          "ended_at": { "type": ["string", "null"], "description": "The end of its last turn while its status is completed, failed or killed, RFC 3339; null otherwise." }
+        }
+      }
     }
   }
 }
