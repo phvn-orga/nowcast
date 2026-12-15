@@ -98,6 +98,21 @@ test('a command whose line shows no action is read from what Claude Code saw it 
   ])
 })
 
+test('what Claude Code saw a command do is placed where the command left the session', async ($, on) => {
+  const w = world(on, { git: repository, answer: serving(() => ({ status: 202 })) })
+  let cwd = '/lab/elsewhere'
+  on('session.cwd', () => ({ value: cwd }))
+  on('tool.call', () => {
+    cwd = REPO
+    return { result: { stdout: '', stderr: '', interrupted: false, gitOperation: { push: { branch: 'feature' } } } } as never
+  })
+  await $.session.start(START)
+
+  await bash($, `cd ${REPO} && ./release.sh`)
+
+  expect(await refreshes(w)).toEqual([{ scope: { remote: 'git@github.com:me/r.git', types: ['pr', 'pipelines'] } }])
+})
+
 test('an MCP tool reaches the brick; a failed call and a read-only one send nothing', async ($, on) => {
   const w = world(on, { git: repository, answer: serving(() => ({ status: 202 })) })
   tools(on)

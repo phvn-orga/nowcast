@@ -74,7 +74,10 @@ export function registerForge(on: On): void {
       const stderr = isObject(value) && typeof value.stderr === 'string' ? value.stderr : ''
       actions = commandActions(e.command, cwd, stdout, stderr)
       if (actions.length === 0 && isObject(value) && isObject(value.gitOperation)) {
-        actions = operationActions(value.gitOperation as GitOperation, cwd)
+        // Where the command left the session: `cd ../other && ./push.sh`
+        // pushes from there.
+        const after = await $.session.cwd().catch(() => cwd)
+        actions = operationActions(value.gitOperation as GitOperation, after)
       }
     } else {
       const output = `${result.text ?? ''}\n${typeof value === 'string' ? value : JSON.stringify(value ?? null)}`
