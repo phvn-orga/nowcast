@@ -586,6 +586,46 @@ test('without a first-party credential, the window of an answering model the eng
   expect(modelRequests(w)).toEqual([])
 })
 
+test("an agent on its held model's variant ([1m]) goes out with the engine's window", async ($, on) => {
+  const w = world(on, { answer: models(on, { 'claude-sonnet-5-5': 200_000 }) })
+  engine(on)
+  listed(on, [
+    { id: 'agent-1', description: 'Find', type: 'Explore', status: 'running', model: 'claude-sonnet-5-5[1m]', contextWindowSize: 1_000_000 },
+  ])
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ model: 'claude-sonnet-5-5', window: 1_000_000 }])
+  expect(modelRequests(w)).toEqual([])
+})
+
+test('a failed lookup leaves the window unknown and is asked again ten minutes later', { timeoutMs: 10_000 }, async ($, on) => {
+  let window: number | null = null
+  const answer = models(on, { 'claude-sonnet-5-5': 1_000_000 })
+  const w = world(on, {
+    answer: request => (request.url.startsWith(MODEL('')) && window === null ? { status: 500 } : answer(request)),
+  })
+  engine(on)
+  listed(on, [
+    { id: 'agent-1', description: 'Find', type: 'Explore', status: 'running', model: 'claude-opus-5-5', contextWindowSize: 200_000 },
+  ])
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ window: null }])
+  window = 1_000_000
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ window: null }])
+  expect(modelRequests(w).length).toBe(1)
+
+  await w.clock.advance(10 * 60_000)
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ window: 1_000_000 }])
+  expect(modelRequests(w).length).toBe(2)
+})
+
 test("an agent's end goes out with its turn's, and a resumed one is no longer ended", { timeoutMs: 10_000 }, async ($, on) => {
   const w = world(on, { answer: service(true) })
   engine(on)

@@ -49,25 +49,34 @@ const MODELS = 'https://api.anthropic.com/v1/models/'
 /** How long a send waits for the Models API. */
 const MODELS_TIMEOUT_MS = 5_000
 
-/** The windows the Models API gave, by model; a failed lookup is not kept. */
-const windows = new Map<string, Promise<number | null>>()
+/** How long a failed lookup is kept before the Models API is asked again. */
+const RETRY_MS = 10 * 60_000
+
+/**
+ * The windows the Models API gave, by model; a failed lookup is kept until
+ * `retryAt`, so that a send does not wait on the API each time.
+ */
+const windows = new Map<string, { window: Promise<number | null>; retryAt?: number }>()
 
 /**
  * The context window of `model` as the Models API gives it, asked once per
  * model; null without a first-party credential or when the API does not answer,
- * asked again at the next send.
+ * asked again `RETRY_MS` later.
  */
-function windowOf($: $, model: string): Promise<number | null> {
-  let window = windows.get(model)
-  if (window === undefined) {
-    window = lookup($, model).catch(() => null)
-    windows.set(model, window)
-    window.then(found => {
-      if (found === null) windows.delete(model)
-    })
+async function windowOf($: $, model: string): Promise<number | null> {
+  const now = await $.clock.now()
+  const known = windows.get(model)
+  if (known !== undefined && (known.retryAt === undefined || now < known.retryAt)) return known.window
+  const entry: { window: Promise<number | null>; retryAt?: number } = {
+    window: lookup($, model).catch(() => null),
   }
-  return window
+  windows.set(model, entry)
+  if ((await entry.window) === null) entry.retryAt = now + RETRY_MS
+  return entry.window
 }
+
+/** A model's id without the variant suffix the engine may give it (`[1m]`). */
+const bare = (model: string) => model.replace(/\[[^\]]*\]$/, '')
 
 async function lookup($: $, model: string): Promise<number | null> {
   const auth = (await $.session.authorize())?.handle
@@ -130,7 +139,8 @@ export async function agents($: $): Promise<Agent[]> {
     // `turn.step` hook that rewrites the request's model does not move.
     let window: number | null = null
     if (own.answered !== undefined) {
-      window = own.answered === agent.model ? (agent.contextWindowSize ?? null) : null
+      const held = agent.model === undefined ? undefined : bare(agent.model)
+      window = held === bare(own.answered) ? (agent.contextWindowSize ?? null) : null
       window ??= await windowOf($, own.answered)
     }
     return {
