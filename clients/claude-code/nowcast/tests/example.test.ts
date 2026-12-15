@@ -4,7 +4,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import { register } from '../example/hooks/register'
-import { COMPOSER, SOCKET, START, update, world } from './world'
+import { COMPOSER, SOCKET, START, update, swap, world } from './world'
 
 const FLOW = 'probe/nowcast-example'
 const SUBSCRIBE = { brick: 'probe', kind: 'item', params: { id: 'nowcast-example' } }
@@ -81,9 +81,8 @@ test('after a /clear, the value given again to the new session shows', nowcast, 
   w.child().event('update', update(FLOW, '1', { id: 'nowcast-example', refresh: 1 }))
   await w.clock.settle()
 
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
-  w.session.id = 'session-2'
-  await w.clock.advance(50)
+  await swap($, w, 'session-2')
+  await w.clock.settle()
   w.statuses.length = 0
   w.child().event('update', update(FLOW, '1', { id: 'nowcast-example', refresh: 1 }))
   await w.clock.settle()

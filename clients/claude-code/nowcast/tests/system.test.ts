@@ -64,11 +64,3 @@ test("on Windows, git's home is HOME, else the user's profile; no system file is
   ])
   expect(await linux.gitConfigFiles(fake({}), '/home/u')).toEqual(['/etc/gitconfig', '/home/u/.gitconfig', '/home/u/.config/git/config'])
 })
-
-test("on Windows, the transcripts are under CLAUDE_CONFIG_DIR, else the user's profile", async () => {
-  expect(await windows.transcriptsDir(fake({ USERPROFILE: 'C:\\Users\\u' }))).toBe('C:\\Users\\u\\.claude\\projects')
-  expect(await windows.transcriptsDir(fake({ CLAUDE_CONFIG_DIR: 'D:\\claude\\', USERPROFILE: 'C:\\Users\\u' }))).toBe(
-    'D:\\claude\\projects',
-  )
-  expect(await windows.transcriptsDir(fake({ HOME: '/home/u' }))).toBeUndefined()
-})

@@ -1,5 +1,4 @@
-// The system interface on Linux: Unix paths, the XDG directories, and `sh`
-// to read the transcripts, which may be larger than `$.fs.read` takes.
+// The system interface on Linux: Unix paths and the XDG directories.
 
 import type { EngineInterface } from 'claude-code'
 import type { Paths } from '.'
@@ -39,30 +38,4 @@ export async function gitConfigFiles($: $, home: string | undefined): Promise<st
   const config = xdg !== undefined && xdg !== '' ? xdg : home === undefined ? undefined : `${home}/.config`
   if (config !== undefined) files.push(`${config}/git/config`)
   return files
-}
-
-export async function transcriptsDir($: $): Promise<string | undefined> {
-  const config = await $.env.get('CLAUDE_CONFIG_DIR')
-  if (config?.startsWith('/')) return `${config}/projects`
-  const home = await $.env.get('HOME')
-  return home?.startsWith('/') ? `${home}/.claude/projects` : undefined
-}
-
-export function transcripts($: $, dir: string, id: string, separator: string): Promise<string> {
-  const script = 'cat "$1"/*/"$2".jsonl 2>/dev/null; printf \'\\n%s\\n\' "$3"; cat "$1"/*/"$2"/subagents/*.jsonl 2>/dev/null'
-  return shell($, script, [dir, id, separator])
-}
-
-export function tail($: $, dir: string, id: string, bytes: number): Promise<string> {
-  return shell($, 'tail -c "$3" "$1"/*/"$2".jsonl 2>/dev/null', [dir, id, String(bytes)])
-}
-
-/** Runs `sh -c script` with arguments, and returns its standard output. */
-async function shell($: $, script: string, args: string[]): Promise<string> {
-  let out = ''
-  const child = $.process.spawn({ argv: ['sh', '-c', script, 'sh', ...args] })
-  for await (const { stream, text } of child) {
-    if (stream === 'stdout') out += text
-  }
-  return out
 }

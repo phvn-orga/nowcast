@@ -1,7 +1,6 @@
 // The system interface on Windows: paths with a drive, written with `\` or
 // `/`, compared in the form git prints (`C:/Users/u`); everything under
-// `%LOCALAPPDATA%`, the XDG variables ignored; no shell assumed, the
-// transcripts read through `$.fs`.
+// `%LOCALAPPDATA%`, the XDG variables ignored; no shell assumed.
 
 import type { EngineInterface } from 'claude-code'
 import type { Paths } from '.'
@@ -63,55 +62,7 @@ export async function gitConfigFiles($: $, home: string | undefined): Promise<st
   return files
 }
 
-/** Claude Code's home on Windows is the user's profile. */
-export async function transcriptsDir($: $): Promise<string | undefined> {
-  const config = await $.env.get('CLAUDE_CONFIG_DIR')
-  if (config !== undefined && FULL.test(config)) return `${trimmed(config)}\\projects`
-  const profile = await $.env.get('USERPROFILE')
-  return profile !== undefined && FULL.test(profile) ? `${trimmed(profile)}\\.claude\\projects` : undefined
-}
-
-export async function transcripts($: $, dir: string, id: string, separator: string): Promise<string> {
-  const projects = await projectDirs($, dir)
-  const main = await readAll($, projects.map(project => `${project}\\${id}.jsonl`))
-  const subagents: string[] = []
-  for (const project of projects) {
-    const under = `${project}\\${id}\\subagents`
-    const entries = await $.fs.list(under).catch(() => [])
-    const names = entries.filter(entry => entry.name.endsWith('.jsonl')).map(entry => entry.name)
-    subagents.push(await readAll($, names.sort().map(name => `${under}\\${name}`)))
-  }
-  return `${main}\n${separator}\n${subagents.join('')}`
-}
-
-/** Characters rather than bytes: the first line cut is left out all the same. */
-export async function tail($: $, dir: string, id: string, bytes: number): Promise<string> {
-  const projects = await projectDirs($, dir)
-  const text = await readAll($, projects.map(project => `${project}\\${id}.jsonl`))
-  return text.slice(-bytes)
-}
-
 /** A directory without the separators that end it. */
 function trimmed(dir: string): string {
   return dir.replace(/[\\/]+$/, '')
-}
-
-/** The projects' directories under `dir`, in the order a shell's `*` lists them. */
-async function projectDirs($: $, dir: string): Promise<string[]> {
-  const entries = await $.fs.list(dir)
-  return entries
-    .filter(entry => entry.kind === 'dir' || entry.isLink)
-    .map(entry => entry.name)
-    .sort()
-    .map(name => `${dir}\\${name}`)
-}
-
-/**
- * The files' texts, one after the other. `$.fs.read` takes no file over
- * 4 MiB and no shell is assumed to read it in pieces: such a transcript, like
- * a missing one, is left out.
- */
-async function readAll($: $, files: string[]): Promise<string> {
-  const texts = await Promise.all(files.map(file => $.fs.read(file).catch(() => '')))
-  return texts.join('')
 }

@@ -6,7 +6,7 @@
 import type { HttpResponse, On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 import type { NowcastSubscription } from '../types'
-import { type Request, START, type World, call, caller, update, world } from './world'
+import { type Request, START, type World, call, caller, update, swap, world } from './world'
 
 const plugins = { plugins: [caller] }
 const RESUME = { id: 'session-1' }
@@ -53,12 +53,11 @@ test('the process start enters the conversation, and a /clear or a resume the ne
   await w.clock.settle()
   expect(conversations(w)).toEqual([{ id: 'session-1', since: at(1_000_000) }])
 
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: RESUME })
-  w.session.id = 'session-2'
   await w.clock.advance(50)
-  await $.session.end({ reason: 'resume', sessionId: 'session-2', resume: { id: 'session-2' } })
-  w.session.id = 'session-1'
+  await swap($, w, 'session-2')
   await w.clock.advance(50)
+  await swap($, w, 'session-1')
+  await w.clock.settle()
 
   expect(conversations(w)).toEqual([
     { id: 'session-1', since: at(1_000_000) },
@@ -154,9 +153,8 @@ test('after a /clear, a subscription that follows the conversation moves, and th
   const requests = w.requests.length
   const writes = w.writes.length
 
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: RESUME })
-  w.session.id = 'session-2'
-  await w.clock.advance(50)
+  await swap($, w, 'session-2')
+  await w.clock.settle()
   await w.clock.settle()
 
   // The new session is declared, once; then the service ends the previous
@@ -194,9 +192,8 @@ test('after a resume, the first measure carries the resumed context; a new conve
   await w.clock.settle()
   expect(inputsTo(w, 'claude-code/session/session-1').map(m => m.context)).toEqual([{ window: 1000000 }])
 
-  await $.session.end({ reason: 'resume', sessionId: 'session-1', resume: RESUME })
-  w.session.id = 'session-2'
-  await w.clock.advance(50)
+  await swap($, w, 'session-2')
+  await w.clock.settle()
   await w.clock.advance(500)
   await w.clock.settle()
 
@@ -223,9 +220,8 @@ test('a subscription asked for as the conversation changes ends in the new one',
 
   const asked = call($, 'subscribe', FOLLOWS)
   await w.clock.settle()
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: RESUME })
-  w.session.id = 'session-2'
-  await w.clock.advance(50)
+  await swap($, w, 'session-2')
+  await w.clock.settle()
   open()
   await asked
   await w.clock.settle()

@@ -2,7 +2,7 @@
 // each change, one stream per session (contract section 3, "Session").
 
 import { expect, test } from 'claude-code/testing'
-import { NO_SOCKET, SOCKET, START, update, world } from './world'
+import { NO_SOCKET, SOCKET, START, update, swap, world } from './world'
 
 const RESUME = { id: 'session-1' }
 
@@ -57,9 +57,8 @@ for (const reason of ['clear', 'resume'] as const) {
     first.event('update', update('probe/x', '1', { n: 1 }))
     await w.clock.settle()
 
-    await $.session.end({ reason, sessionId: 'session-1', resume: RESUME })
-    w.session.id = 'session-2'
-    await w.clock.advance(50)
+    await swap($, w, 'session-2')
+    await w.clock.settle()
 
     expect(w.requests.map(r => r.body)).toEqual(['{"id":"session-1"}', '{"id":"session-2"}'])
     expect(first.killed).toBe(true)
@@ -78,20 +77,6 @@ for (const reason of ['clear', 'resume'] as const) {
     expect(w.requests.every(r => r.url === 'http://nowcast/v1/session')).toBe(true)
   })
 }
-
-test('the new id is awaited until it shows', async ($, on) => {
-  const w = world(on)
-  await $.session.start(START)
-  await w.clock.settle()
-
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: RESUME })
-  await w.clock.advance(500)
-  expect(w.children.length).toBe(1)
-  w.session.id = 'session-2'
-  await w.clock.advance(50)
-
-  expect(w.children.map(c => c.session)).toEqual(['session-1', 'session-2'])
-})
 
 test('an exit ends nothing early: the stream stays until the process goes', async ($, on) => {
   const w = world(on)

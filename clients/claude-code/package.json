@@ -6,7 +6,8 @@
     "types": "node types.mjs",
     "typecheck": "tsc -p nowcast && tsc -p nowcast/example",
     "validate": "claude plugin validate nowcast && claude plugin validate nowcast/example",
-    "test": "claude plugin test nowcast"
+    "test": "claude plugin test nowcast",
+    "e2e": "node e2e/swap.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/claude-code": "2.1.347",

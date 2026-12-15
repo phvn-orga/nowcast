@@ -4,7 +4,7 @@
 
 import type { HttpResponse } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { type Request, START, call, caller, other, update, world } from './world'
+import { type Request, START, call, caller, other, update, swap, world } from './world'
 
 const FLOW = 'forge/github.com/org/repo#main'
 const ENCODED = 'forge%2Fgithub.com%2Forg%2Frepo%23main'
@@ -540,9 +540,8 @@ test('after a /clear, the subscriptions are written again into the new state', p
   await call($, 'subscribe', PR)
   const before = w.writes.length
 
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
-  w.session.id = 'session-2'
-  await w.clock.advance(50)
+  await swap($, w, 'session-2')
+  await w.clock.settle()
 
   const again = w.writes.slice(before).filter(x => x.key === 'subscriptions' || x.key === 'subscribed')
   expect(again).toEqual([

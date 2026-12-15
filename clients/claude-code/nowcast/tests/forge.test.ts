@@ -22,13 +22,18 @@ function repository(args: readonly string[], cwd: string | undefined) {
   return out === undefined ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: `${out}\n` }
 }
 
-/** The tools beneath the mod: a command with `fail` in it errors; `printed` is stdout. */
-function tools(on: On, printed = '') {
+/**
+ * The tools beneath the mod: a command with `fail` in it errors; `printed` is
+ * stdout; `seen` is what Claude Code saw each command do with git and gh.
+ */
+function tools(on: On, printed = '', seen: (command: string) => unknown = () => undefined) {
   on('session.cwd', () => ({ value: REPO }))
   on('tool.call', (_, e) => {
     const command = (e as { command?: string }).command ?? ''
     if (command.includes('fail')) return { isError: true, result: 'failed', text: 'failed' } as never
-    if (e.tool === 'Bash') return { result: { stdout: printed, stderr: '', interrupted: false } } as never
+    if (e.tool === 'Bash') {
+      return { result: { stdout: printed, stderr: '', interrupted: false, gitOperation: seen(command) } } as never
+    }
     return { result: '{"html_url":"https://github.com/o/r/pull/9"}' } as never
   })
 }
@@ -70,6 +75,42 @@ test("git push refreshes the branch's push remote, read with git", async ($, on)
     { scope: { remote: 'git@github.com:me/r.git', types: ['pr', 'pipelines'] } },
     { scope: { remote: 'git@github.com:o/r.git', types: ['pr', 'pipelines'] } },
   ])
+})
+
+test('a command whose line shows no action is read from what Claude Code saw it do', async ($, on) => {
+  const w = world(on, { git: repository, answer: serving(() => ({ status: 202 })) })
+  const seen: Record<string, unknown> = {
+    './release.sh': { commit: { sha: 'a1', kind: 'committed' }, push: { branch: 'feature' } },
+    "sh -c 'gh pr merge --squash'": { pr: { number: 12, url: 'https://github.com/o/r/pull/12', action: 'merged' } },
+    // The line shows the push and names where: what was seen adds nothing.
+    'git push origin HEAD': { push: { branch: 'feature' } },
+    'make lint': undefined,
+  }
+  tools(on, '', command => seen[command])
+  await $.session.start(START)
+
+  for (const command of Object.keys(seen)) await bash($, command)
+
+  expect(await refreshes(w)).toEqual([
+    { scope: { remote: 'git@github.com:me/r.git', types: ['pr', 'pipelines'] } },
+    { scope: { remote: 'https://github.com/o/r', types: ['pr', 'pipelines', 'issues'], number: 12 } },
+    { scope: { remote: 'git@github.com:o/r.git', types: ['pr', 'pipelines'] } },
+  ])
+})
+
+test('what Claude Code saw a command do is placed where the command left the session', async ($, on) => {
+  const w = world(on, { git: repository, answer: serving(() => ({ status: 202 })) })
+  let cwd = '/lab/elsewhere'
+  on('session.cwd', () => ({ value: cwd }))
+  on('tool.call', () => {
+    cwd = REPO
+    return { result: { stdout: '', stderr: '', interrupted: false, gitOperation: { push: { branch: 'feature' } } } } as never
+  })
+  await $.session.start(START)
+
+  await bash($, `cd ${REPO} && ./release.sh`)
+
+  expect(await refreshes(w)).toEqual([{ scope: { remote: 'git@github.com:me/r.git', types: ['pr', 'pipelines'] } }])
 })
 
 test('an MCP tool reaches the brick; a failed call and a read-only one send nothing', async ($, on) => {
