@@ -1886,11 +1886,11 @@ dependencies = [
 
 [[package]]
 name = "nowcast-brick-build"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 
 [[package]]
 name = "nowcast-brick-claude-code"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "jiff",
  "notify",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-brick-forge"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "base64",
  "cliclack",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-brick-system"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "futures",
  "jsonschema",
@@ -1954,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-cli"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "bytes",
  "clap",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-codec"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-conformance",
  "nowcast-types",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-conformance"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -2012,7 +2012,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-daemon"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-discovery",
  "nowcast-identity",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-discovery"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "jsonschema",
  "notify",
@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-e2e"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-discovery",
  "nowcast-platform",
@@ -2070,7 +2070,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-identity"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "globset",
  "libc",
@@ -2087,7 +2087,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-platform"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "async-io",
  "nowcast-traits",
@@ -2102,7 +2102,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-router"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-conformance",
  "nowcast-traits",
@@ -2112,7 +2112,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-server"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -2133,7 +2133,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-sessions"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-conformance",
  "nowcast-identity",
@@ -2146,7 +2146,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-supervisor"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-codec",
  "nowcast-conformance",
@@ -2166,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-test-brick"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-codec",
  "nowcast-conformance",
@@ -2183,7 +2183,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-traits"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 dependencies = [
  "nowcast-types",
  "serde_json",
@@ -2192,7 +2192,7 @@ dependencies = [
 
 [[package]]
 name = "nowcast-types"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 
 [[package]]
 name = "ntapi"
