@@ -4,7 +4,7 @@
 
 import { expect, test } from 'claude-code/testing'
 import { NOT_ON_PATH } from '../hooks/register'
-import { ENV, ON_WINDOWS, SOCKET, START, update, world } from './world'
+import { ENV, ON_WINDOWS, SOCKET, START, update, swap, world } from './world'
 
 const RESUME = { id: 'session-1' }
 
@@ -174,9 +174,8 @@ for (const reason of ['clear', 'resume'] as const) {
     w.child().event('update', update('probe/x', '5', { n: 5 }))
     await w.clock.settle()
 
-    await $.session.end({ reason, sessionId: 'session-1', resume: RESUME })
-    w.session.id = 'session-2'
-    await w.clock.advance(50)
+    await swap($, w, 'session-2')
+    await w.clock.settle()
     expect(w.child().argv).toEqual(['nowcast', '--json', '--session', 'session-2', 'watch'])
 
     // The cursor of the session left behind is not carried over a crash

@@ -23,7 +23,8 @@ Locally, run only what the change touches:
   cargo doc -p nowcast-<crate> --no-deps --document-private-items`;
 - the Claude Code client, from `clients/claude-code`: `nr typecheck` and
   `nr test`, after `nr types` once in a fresh worktree (it fetches the plugin
-  API's types);
+  API's types); `nr e2e` too after a change to how the mod follows the
+  conversation;
 - the static release binary, after a dependency change: `docker build -f
   build/release.Dockerfile --output dist .`, the container the release workflow
   runs.

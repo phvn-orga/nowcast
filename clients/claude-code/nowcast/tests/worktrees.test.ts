@@ -4,7 +4,7 @@
 import type { On } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
 import type { NowcastWorktree, NowcastWriter } from '../types'
-import { START, type World, call, caller, onWindows, samePath, world } from './world'
+import { START, type World, call, caller, onWindows, samePath, swap, world } from './world'
 
 const REPO = '/lab/nowcast/.bare'
 const REMOTE = 'git@github.com:o/r.git'
@@ -470,9 +470,8 @@ test('entering the conversation locates its active worktree, before any turn', a
   expect(await listed(w)).toEqual([active('main', 1_000_000)])
 
   // A /clear starts the list over, the session's directory in it at once.
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
-  w.session.id = 'session-2'
   await w.clock.advance(50)
+  await swap($, w, 'session-2')
   expect(await listed(w)).toEqual([active('main', 1_000_050)])
 })
 

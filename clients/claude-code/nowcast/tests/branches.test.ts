@@ -5,7 +5,7 @@
 
 import type { HttpResponse, On } from 'claude-code'
 import { type Engine, expect, test } from 'claude-code/testing'
-import { type Request, START, type World, call, caller, world } from './world'
+import { type Request, START, type World, call, caller, swap, world } from './world'
 
 const REPO = '/lab/nowcast/.bare'
 const REMOTE = 'git@github.com:o/r.git'
@@ -130,9 +130,14 @@ test('a worktree that leaves the list, or a /clear, drops its flows', async ($, 
   expect((await sent(w)).slice(4)).toEqual(['-s-1', '-s-2'])
   expect(w.subscription(`nowcast/worktree-pr:${ROOT('feature')}`)).toBeNull()
 
-  await $.session.end({ reason: 'clear', sessionId: 'session-1', resume: { id: 'session-1' } })
-  expect((await sent(w)).slice(6)).toEqual(['-s-3', '-s-4'])
-  expect(w.subscription(`nowcast/worktree-pr:${ROOT('main')}`)).toBeNull()
+  // The new conversation follows its own: the session's directory, again.
+  await swap($, w, 'session-2')
+  expect((await sent(w)).slice(6)).toEqual([
+    '-s-3',
+    '-s-4',
+    '+forge.pr {"remote":"git@github.com:o/r.git","branch":"main"}',
+    '+forge.pipelines {"remote":"git@github.com:o/r.git","branch":"main"}',
+  ])
 })
 
 test('closing a worktree keeps its flows', { plugins: [caller] }, async ($, on) => {

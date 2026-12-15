@@ -407,5 +407,16 @@ export async function call(
   return JSON.parse(text ?? 'null') as unknown
 }
 
+/**
+ * A swap of the conversation (`/clear`, a resume, a branch) to `id`, as these
+ * tests can raise it. The kit cannot raise `session.load`, whose `{ id }` only
+ * the engine answers (`e2e/swap.mjs` covers that hook): the new id meets the
+ * mod at the next turn instead, which enters it the same way.
+ */
+export async function swap($: Engine, w: World, id: string): Promise<void> {
+  w.session.id = id
+  await $.turn.start({ text: '', turnId: `swap-${id}` })
+}
+
 /** A command typed at the prompt of a headless session. */
 export const COMPOSER = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as const

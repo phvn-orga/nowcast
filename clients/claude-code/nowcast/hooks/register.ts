@@ -6,9 +6,9 @@
 // them to the same session.
 //
 // It enters the conversation, Claude Code's session id, the same way whatever
-// brought it there: the process's start, a `/clear`, a resume, or a turn that
-// starts under another id (`enter`). A reload of this mod is not an entry: it
-// takes its state back.
+// brought it there: the process's start, a swap (`/clear`, a resume, a
+// branch), or a turn that starts under another id (`enter`). A reload of this
+// mod is not an entry: it takes its state back.
 
 import type { EngineInterface, Register } from 'claude-code'
 import type { NowcastConversation, NowcastStream } from '../types'
@@ -34,9 +34,6 @@ const FIRST_RESTART_MS = 1_000
 const MAX_RESTART_MS = 60_000
 /** A `watch` that ran this long starts again after the first delay. */
 const STABLE_MS = 60_000
-/** After a `/clear` or a resume, how often to look for the new session id. */
-const NEW_ID_POLL_MS = 50
-const NEW_ID_ATTEMPTS = 100
 /** What `watch --last-event-id` takes: a value an HTTP header can carry. */
 const HEADER_VALUE = /^[^\x00-\x08\x0a-\x1f\x7f]+$/
 
@@ -89,16 +86,14 @@ export const register: Register = on => {
     return started
   })
 
-  // A `/clear` or a resume ends the session and the process goes on under
-  // another id, with no `session.start`: the id shows once the end is done.
-  on('session.end', async ($, e, next) => {
-    const ended = await next(e)
-    if (e.reason === 'clear' || e.reason === 'resume') {
-      // The worktrees start over, and the forge flows followed for them go.
-      followForge($, [])
-      awaitNewId($, e.sessionId, 0)
-    }
-    return ended
+  // A swap (`/clear`, a resume, a branch) goes on in the same process under
+  // another id, with no `session.start`: `next` resolves once it is bound. A
+  // rewind keeps the id, and the conversation stays entered.
+  on('session.load', async ($, e, next) => {
+    const before = await $.session.id()
+    const loaded = await next(e)
+    if (loaded.id !== undefined && loaded.id !== before) void follow($, loaded.id, true)
+    return loaded
   })
 
   // The session's measures, for the claude-code brick when it is enabled.
@@ -120,15 +115,6 @@ export const register: Register = on => {
   })
 }
 
-/** Enters the conversation that replaces `ended`, as soon as its id shows. */
-function awaitNewId($: $, ended: string, attempt: number): void {
-  $.clock.after(NEW_ID_POLL_MS, async () => {
-    const session = await $.session.id()
-    if (session !== ended) await follow($, session, true)
-    else if (attempt < NEW_ID_ATTEMPTS) awaitNewId($, ended, attempt + 1)
-  })
-}
-
 /**
  * Runs `watch` for `session`, which `start` declares, unless it already runs.
  * With `entry`, enters the conversation first, unless already in it: the
@@ -139,6 +125,9 @@ function follow($: $, session: string, entry: boolean): Promise<void> {
   queue = queue
     .then(async () => {
       const entering = entry && entered !== session
+      // Another conversation: its worktrees start over, and the forge flows
+      // followed for those of the previous one go.
+      if (entering && entered !== undefined) followForge($, [])
       entered = session
       if (watch?.session === session && !entering) return
       watch?.stop()
