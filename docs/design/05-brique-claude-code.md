@@ -167,6 +167,7 @@ n'envoie rien pour cette session.
 | `rate_limits` | Fenêtres de quota de la dernière réponse ; vide hors abonnement | `session.measure`, champ `rateLimits` |
 | `cost_usd` | Coût de la session ; facultatif | `session.measure`, champ `cost.usd` |
 | `worktrees` | Worktrees où la session est passée, le plus récent d'abord, celui de son répertoire marqué, ceux où elle a écrit distingués ; facultatif | `tool.call` (« Les worktrees de la session ») |
+| `agents` | Sous-agents et teammates de la session, tels que le moteur les liste, avec ce que le mod a vu de leurs requêtes ; facultatif | `$.agent.list()`, `turn.step`, `turn.complete` (« Les agents de la session ») |
 
 `context` et `tokens` ne mesurent pas la même chose. `context` est ce que la prochaine
 requête du fil principal renverra au modèle. `tokens` est tout ce que la session a
@@ -262,12 +263,13 @@ Une session, telle que la brique la retient :
   "cache_ttl": "1h",
   "cache_expires_at": "2026-11-07T16:31:10Z",
   "cost_usd": 4.12,
-  "worktrees": []
+  "worktrees": [],
+  "agents": []
 }
 ```
 
-`worktrees` est recopié tel quel de la dernière mesure, liste vide quand elle n'en
-porte pas.
+`worktrees` et `agents` sont recopiés tels quels de la dernière mesure, liste vide
+quand elle n'en porte pas.
 
 `cache_expires_at` est l'échéance du cache du fil principal : `last_request_at` plus
 `cache_ttl`, publié lui aussi. Sans durée connue (transcription illisible, aucune
@@ -534,6 +536,80 @@ travail y est fini. Le mod central lui donne un verbe pour le dire :
 - **Une reprise** part d'une liste vide. Les transcriptions portent les `Edit` et
   `Write` passés, avec leur date, et le mod les lit déjà à son chargement pour les
   tokens.
+
+## Les agents de la session
+
+Le flux d'une session compte déjà ce que ses sous-agents consomment, dans `tokens`,
+mais ne dit pas lesquels tournent, sur quel modèle, ni avec quel contexte. Un
+consommateur qui suit la boucle où travaille la personne, le fil principal ou un
+sous-agent donné, en a besoin : une bande d'état par exemple. Le mod central envoie
+donc la liste des agents de la session avec ses mesures (#231).
+
+### La liste
+
+```json
+"agents": [
+  { "id": "a1b2c3d4e5f6", "parent": "main", "type": "Explore", "teammate": null,
+    "model": "claude-sonnet-5-5", "effort": "medium", "context": 48210,
+    "status": "running",
+    "started_at": "2026-12-15T10:02:11Z", "ended_at": null }
+]
+```
+
+| Champ | Ce que c'est | Source dans l'API plugin (2.1.347) |
+|---|---|---|
+| `id` | Identifiant de l'agent, celui que portent les événements de sa boucle | `$.agent.list()`, `id` |
+| `parent` | `main` quand le fil principal l'a lancé, sinon l'`id` de l'agent qui l'a lancé | `$.agent.list()`, `parentId` |
+| `type` | Type sous lequel il a été lancé (`Explore`, `general-purpose`…), `teammate` pour un teammate lancé sans type | `$.agent.list()`, `type` |
+| `teammate` | Adresse d'un teammate dans son équipe, `<nom>@<équipe>` ; `null` pour un sous-agent | `$.agent.list()`, `teammateId` |
+| `model` | Modèle qui a répondu à sa dernière requête ; avant toute réponse, celui que la requête nomme ; `null` avant sa première requête | `turn.step` : `usage.model` du résultat, sinon `model` de l'entrée |
+| `effort` | Effort de sa dernière requête ; `null` pour un modèle sans effort, ou avant sa première requête | `turn.step`, `effort` |
+| `context` | Tokens qu'a envoyés sa dernière requête qui a reçu une réponse : `input`, `cache_read` et `cache_creation` ; `null` avant | `turn.step`, `usage` du résultat |
+| `status` | Où en est sa boucle : `pending`, `running`, `waiting`, `idle`, `completed`, `failed` ou `killed` | `$.agent.list()`, `status` |
+| `started_at` | Première requête que le mod lui a vue ; `null` avant | horloge du mod au `turn.step` |
+| `ended_at` | Fin de son dernier tour, quand son statut le dit terminé (`completed`, `failed`, `killed`) ; `null` sinon | horloge du mod au `turn.complete` qui porte son `agentId` |
+
+- **Le moteur dit qui en fait partie.** La liste reprend `$.agent.list()` à chaque
+  envoi : sous-agents et teammates. Un agent que le moteur ne liste plus en sort. Les
+  agents d'un workflow et les forks du moteur (compaction, mémoire) n'y sont pas,
+  `$.agent.list()` ne les nommant pas ; leurs tokens restent comptés dans `tokens`.
+  Un sous-agent au premier plan quitte la liste du moteur dès qu'il finit : sa fin
+  se lit à son départ de la liste, jamais à un statut `completed`. Un sous-agent en
+  arrière-plan y reste, `completed` et daté (observé sur 2.1.347).
+- **Le modèle vient de la réponse.** Celui que nomme l'appel Agent, ou celui que
+  donne le `meta.json` voisin de la transcription du sous-agent, peut différer du
+  modèle qui a tourné. Observé sur 2.1.347 : un `Explore` lancé depuis un fil
+  principal sur Opus, que `meta.json` annonçait sur Opus, a répondu avec Haiku ; le
+  `usage.model` de `turn.step` donnait Haiku, comme sa transcription.
+- **Le contexte est celui de la dernière requête**, pas une fenêtre que le moteur
+  mesure : `session.measure` ne porte que le fil principal. Comme pour la session, il
+  vient du moteur et non d'un calcul sur la transcription.
+- **Le statut est celui du moteur**, échec (`failed`) et arrêt (`killed`) compris :
+  aucune marque n'est déduite d'une transcription. Un agent terminé peut reprendre,
+  un message le relance sous le même `id` : `ended_at` repasse alors à `null`.
+- **Envoyée avec les mesures.** Le mod envoie déjà après chaque requête d'un
+  sous-agent ; il envoie aussi à la fin du tour d'un agent, pour que `status` et
+  `ended_at` arrivent sans attendre une autre requête. Rien n'interroge le moteur
+  entre deux.
+
+### Où la lire
+
+Dans le champ `agents` de `claude-code.session/v1`. La brique la recopie sans
+l'interpréter, comme `worktrees`. Le champ est facultatif dans
+`claude-code.measure/v1` : un mod plus ancien n'en envoie pas, et la session publie
+alors une liste vide ; une brique plus ancienne ne recopie pas un champ qu'elle ne
+connaît pas, et l'ignore sans refuser la mesure.
+
+### Limites connues
+
+- **Un rechargement du mod oublie ce qu'il a vu.** Un agent déjà lancé reste listé,
+  mais sans `model`, `effort`, `context` ni `started_at` jusqu'à sa requête suivante ;
+  un agent terminé avant le rechargement n'en retrouve jamais. Les transcriptions des
+  sous-agents les portent, mais ne sont pas relues pour cela : la lecture au
+  chargement ne sert qu'aux tokens et au cache.
+- **Un teammate dans un volet de terminal à lui** ne fait tourner aucune boucle dans
+  la session : il est listé, sans modèle ni contexte, et son statut est celui qu'il a
+  écrit dans le registre de son équipe.
 
 ## Hors des sources documentées
 
