@@ -503,6 +503,7 @@ test("each agent goes out with the model that answered, its effort and its last 
       model: 'claude-sonnet-5-5',
       effort: 'medium',
       context: 80,
+      window: null,
       status: 'running',
       started_at: at(1_001_000),
       ended_at: null,
@@ -515,6 +516,7 @@ test("each agent goes out with the model that answered, its effort and its last 
       model: null,
       effort: null,
       context: null,
+      window: null,
       status: 'pending',
       started_at: null,
       ended_at: null,
@@ -523,6 +525,67 @@ test("each agent goes out with the model that answered, its effort and its last 
 })
 
 // Each move of the clock takes about a second.
+/** The Models API's address for `model`. */
+const MODEL = (model: string) => `https://api.anthropic.com/v1/models/${model}`
+
+/** The session's credential, and the Models API answering `windows` by model. */
+function models(on: On, windows: Record<string, number>) {
+  on('session.authorize', () => ({ value: { handle: 'h', kind: 'bearer' } as never }))
+  return (request: Request): Partial<HttpResponse> => {
+    const model = Object.keys(windows).find(id => request.url === MODEL(id))
+    if (model !== undefined) return { status: 200, text: JSON.stringify({ id: model, max_input_tokens: windows[model] }) }
+    return service(true)(request)
+  }
+}
+
+const modelRequests = (w: World) => w.requests.filter(r => r.url.startsWith(MODEL('')))
+
+test("an agent on the model the engine holds for it goes out with the engine's window", async ($, on) => {
+  const w = world(on, { answer: models(on, { 'claude-sonnet-5-5': 1_000_000 }) })
+  engine(on)
+  listed(on, [
+    { id: 'agent-1', description: 'Find', type: 'Explore', status: 'running', model: 'claude-sonnet-5-5', contextWindowSize: 200_000 },
+  ])
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ model: 'claude-sonnet-5-5', context: 80, window: 200_000 }])
+  expect(modelRequests(w)).toEqual([])
+})
+
+test('an agent whose request another model answered goes out with that model\'s window, asked once', async ($, on) => {
+  const w = world(on, { answer: models(on, { 'claude-sonnet-5-5': 1_000_000 }) })
+  engine(on)
+  // A hook rewrote the request's model: the engine still holds Opus.
+  listed(on, [
+    { id: 'agent-1', description: 'Find', type: 'Explore', status: 'running', model: 'claude-opus-5-5', contextWindowSize: 200_000 },
+  ])
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ model: 'claude-sonnet-5-5', window: 1_000_000 }])
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ window: 1_000_000 }])
+  expect(modelRequests(w).map(r => r.url)).toEqual([MODEL('claude-sonnet-5-5')])
+})
+
+test('without a first-party credential, the window of an answering model the engine does not hold is unknown', async ($, on) => {
+  const w = world(on, { answer: service(true) })
+  engine(on)
+  on('session.authorize', () => ({ value: null as never }))
+  listed(on, [
+    { id: 'agent-1', description: 'Find', type: 'Explore', status: 'running', model: 'claude-opus-5-5', contextWindowSize: 200_000 },
+  ])
+  await $.session.start(START)
+  await w.clock.settle()
+
+  await agentStep($, 'agent-1')
+  expect((await sent(w))?.agents).toMatchObject([{ model: 'claude-sonnet-5-5', window: null }])
+  expect(modelRequests(w)).toEqual([])
+})
+
 test("an agent's end goes out with its turn's, and a resumed one is no longer ended", { timeoutMs: 10_000 }, async ($, on) => {
   const w = world(on, { answer: service(true) })
   engine(on)
